@@ -1,0 +1,21 @@
+# Visual Studio & Unreal Build Caches
+.vs/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+UpgradeLog.htm
+
+Intermediate/
+DerivedDataCache/
+Binaries/
+*.pdb
+
+# Unreal Saved & Backup (keep BlenderExports!)
+Backup/
+Saved/*
+!Saved/BlenderExports/
+!Saved/BlenderExports/**
+*.blend1

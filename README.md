@@ -1,2 +1,54 @@
-# icebergbrawler
-Icebound is a LAN-based 3D multiplayer arena-brawler game being developed. Three to five players control animal characters on a small, circular, snow-covered iceberg surrounded by seawater. Players compete by using attacks and momentum-driven collisions to push opponents off the arena. The last surviving player wins a round.
+# Icebound — Iceberg Brawler (UE 5.3 + Custom C++ Net/DSA)
+
+**Icebound (Iceberg Brawler)** is a 3D LAN multiplayer physics-based arena brawler built with **Unreal Engine 5.3.2 (C++)**, custom **non-STL Data Structures & Algorithms (`Shared/DSA/`)**, custom **Winsock2 TCP/UDP networking (`Shared/Net/`, `ServerApp/`)**, and rigged **Blender** character models (`Saved/BlenderExports/`).
+
+---
+
+## How to Run the Game
+
+### Prerequisites
+- **Windows 10/11**
+- **Unreal Engine 5.3.2** (with Visual Studio 2022 C++ toolchain to compile `Dsa_sample_agEditor` on first open)
+- *(Optional)* **Blender 5.2+** to edit `Saved/BlenderExports/Bjorn/Bjorn_Rigged_Animated.blend`
+- *(Optional)* **MinGW-w64 (`g++`)** if you want to recompile `ServerApp/IcebergServer.exe` or unit tests
+
+### Option 1: Quick Solo Test (Recommended)
+1. Clone the repository and open `Dsa_sample_ag.uproject` in **Unreal Engine 5.3**.
+   - If Unreal asks to rebuild missing `Dsa_sample_ag` modules, click **Yes** (or run Unreal's `Build.bat Dsa_sample_agEditor Win64 Development -Project="...\Dsa_sample_ag.uproject"`).
+2. The startup map `/Game/Maps/IcebergArena` loads automatically.
+3. Click **Play** in Unreal Editor.
+4. Enter a player name, select **Polar Bear** (BJORN), and click **SOLO TEST (AUTO-SERVER)**.
+   - The client automatically launches `ServerApp/IcebergServer.exe` locally and connects to `127.0.0.1` (TCP `7777` / UDP `7778`).
+
+### Option 2: LAN Multiplayer (Multiple Players)
+1. On the host machine, start **`ServerApp/IcebergServer.exe`** (opens the standalone server dashboard and listens on TCP `7777` & UDP `7778`).
+2. Launch the game on up to 5 clients, enter the host machine's **LAN IP** (`127.0.0.1` for same-PC testing), click **Connect**, pick your animal fighter, and start the match.
+
+### Controls
+| Action | Input |
+| :--- | :--- |
+| Move | `W` `A` `S` `D` |
+| Camera | Mouse |
+| Sprint (momentum knockback) | `Left Shift` |
+| Jump | `Space` |
+| Punch | `Left Mouse Button` |
+| Kick | `Right Mouse Button` |
+| Defend / Guard | `Q` |
+| Dodge | `E` |
+| Skip Elimination Camera | `Enter` |
+
+---
+
+## Editing the 3D Models (Blender)
+- **BJORN (Polar Bear)**: Open `Saved/BlenderExports/Bjorn/Bjorn_Rigged_Animated.blend` in Blender (all textures are packed, and the `N` sidebar includes the **BJORN Moveset** animation preview panel).
+- A standalone glTF export is at `Saved/BlenderExports/Bjorn/Bjorn_Rigged_Animated.glb`, and Unreal Engine FBX meshes/animations/textures are under `Saved/BlenderExports/Animals/`.
+
+---
+
+## Repository Structure
+- `Source/Dsa_sample_ag/` — UE 5.3 C++ game module (arena, character, custom Winsock networking, Slate HUD, game mode)
+- `Shared/` — Custom non-STL DSA implementations (`CustomDynamicArray`, `CustomHashMap`, `CustomQueue`, `CustomCircularQueue`, `CustomDoublyLinkedList`, `CustomPriorityQueue`, `CustomSort`), shared network packet serialization, and unit/integration tests
+- `ServerApp/` — Standalone Windows dedicated server + Win32 dashboard (`IcebergServer.exe`)
+- `Content/` — Unreal Engine 5.3 maps, materials, skeletal meshes, textures, and animations
+- `Config/` — Engine and input configuration (`DefaultEngine.ini`, `DefaultInput.ini`)
+- `Saved/BlenderExports/` — Editable `.blend`, `.glb`, `.fbx`, and PNG texture assets
