@@ -1,0 +1,6 @@
+# Exclude third-party editor plugin and Blender helper scripts from GitHub language stats
+Plugins/** linguist-vendored
+Saved/BlenderExports/*.py linguist-vendored
+
+# Ensure C++ headers count as C++ rather than C
+*.h linguist-language=C++

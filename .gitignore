@@ -19,3 +19,8 @@ Saved/*
 !Saved/BlenderExports/
 !Saved/BlenderExports/**
 *.blend1
+
+# Python caches
+__pycache__/
+*.pyc
+
