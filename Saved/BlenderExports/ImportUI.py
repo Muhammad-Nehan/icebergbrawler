@@ -41,10 +41,29 @@ def import_all_ui():
     if not unreal.EditorAssetLibrary.does_directory_exist(UE_UI_TEX_PATH):
         unreal.EditorAssetLibrary.make_directory(UE_UI_TEX_PATH)
 
-    import_ui_texture("T_UI_MenuBackdrop.png", "T_UI_MenuBackdrop", srgb=True)
-    import_ui_texture("T_UI_MenuVignette.png", "T_UI_MenuVignette", srgb=True)
+    textures = [
+        ("T_UI_MenuBackdrop.png", "T_UI_MenuBackdrop"),
+        ("T_UI_MenuVignette.png", "T_UI_MenuVignette"),
+        ("T_UI_Plate_Glass.png", "T_UI_Plate_Glass"),
+        ("T_UI_Plate_Sub.png", "T_UI_Plate_Sub"),
+        ("T_UI_Plate_GoldActive.png", "T_UI_Plate_GoldActive"),
+        ("T_UI_Btn_Brass.png", "T_UI_Btn_Brass"),
+        ("T_UI_Btn_BrassHover.png", "T_UI_Btn_BrassHover"),
+        ("T_UI_Btn_Slate.png", "T_UI_Btn_Slate"),
+        ("T_UI_Btn_SlateHover.png", "T_UI_Btn_SlateHover"),
+        ("T_UI_Input_Normal.png", "T_UI_Input_Normal"),
+        ("T_UI_Input_Focus.png", "T_UI_Input_Focus"),
+        ("T_Icon_Crown.png", "T_Icon_Crown"),
+        ("T_Icon_Skull.png", "T_Icon_Skull"),
+        ("T_Icon_Strike.png", "T_Icon_Strike"),
+        ("T_Icon_Rope.png", "T_Icon_Rope"),
+    ]
     for animal in ("PolarBear", "GrizzlyBear", "ArcticWolf", "ArcticFox", "SnowLeopard"):
-        import_ui_texture(f"T_Portrait_{animal}.png", f"T_Portrait_{animal}", srgb=True)
+        textures.append((f"T_Portrait_{animal}.png", f"T_Portrait_{animal}"))
+
+    for fname, aname in textures:
+        import_ui_texture(fname, aname, srgb=True)
+
     unreal.EditorAssetLibrary.save_directory("/Game/UI", only_if_is_dirty=False, recursive=True)
     unreal.log("ALL UI TEXTURES IMPORTED AND SAVED!")
 
