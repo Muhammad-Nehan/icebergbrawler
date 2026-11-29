@@ -26,6 +26,9 @@ protected:
 	UFUNCTION()
 	void HandlePlayerEliminated(int32 PlayerId);
 
+	UFUNCTION()
+	void HandleRoundOrMatchEnded(bool bIsFinalMatch, int32 WinnerPlayerId, const TArray<FClientPlayerView>& RankedEntries);
+
 private:
 	TSharedPtr<SIceBrawlerRootWidget> RootWidget;
 };

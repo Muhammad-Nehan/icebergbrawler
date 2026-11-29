@@ -1,8 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Texture2D.h"
+#include "Fonts/CompositeFont.h"
+#include "Misc/Paths.h"
 #include "Networking/CustomNetSubsystem.h"
 #include "Styling/CoreStyle.h"
 #include "Styling/SlateBrush.h"
@@ -13,28 +14,28 @@ namespace IceBrawlerUI
 {
 	namespace Palette
 	{
-		inline const FLinearColor AbyssBg(0.016f, 0.035f, 0.078f, 1.0f);
-		inline const FLinearColor FrostedPanel(0.024f, 0.055f, 0.118f, 0.88f);
-		inline const FLinearColor FrostedSubCard(0.016f, 0.038f, 0.085f, 0.86f);
-		inline const FLinearColor FrostedCardRow(0.032f, 0.072f, 0.148f, 0.72f);
-		inline const FLinearColor FrostedPill(0.022f, 0.052f, 0.108f, 0.84f);
+		// Single Cohesive Color Story: Deep Glacial Slate + Warm Polar Brass + Restraint Neutrals
+		inline const FLinearColor AbyssBg(0.020f, 0.042f, 0.078f, 1.0f);
+		inline const FLinearColor SlateSurface(0.035f, 0.070f, 0.125f, 0.88f);
+		inline const FLinearColor SlateRecessed(0.020f, 0.045f, 0.088f, 0.86f);
+		inline const FLinearColor SlateTrack(0.065f, 0.115f, 0.190f, 0.90f);
 
-		inline const FLinearColor IceRim(0.45f, 0.82f, 1.0f, 0.24f);
-		inline const FLinearColor IceRimBright(0.45f, 0.86f, 1.0f, 0.62f);
-		inline const FLinearColor GoldRim(0.96f, 0.76f, 0.36f, 0.72f);
-		inline const FLinearColor GoldAccent(0.98f, 0.80f, 0.42f, 1.0f);
-		inline const FLinearColor GlacierCyan(0.32f, 0.86f, 1.0f, 1.0f);
+		// Single Interactive & Prestige Accent: Polar Brass
+		inline const FLinearColor PolarBrass(0.894f, 0.706f, 0.361f, 1.0f);
+		inline const FLinearColor PolarBrassBright(0.976f, 0.840f, 0.540f, 1.0f);
+		inline const FLinearColor BrassInk(0.030f, 0.050f, 0.085f, 1.0f);
 
-		inline const FLinearColor FrostWhite(0.96f, 0.98f, 1.0f, 1.0f);
-		inline const FLinearColor IceMuted(0.68f, 0.80f, 0.92f, 0.92f);
-		inline const FLinearColor IceSubtle(0.50f, 0.64f, 0.78f, 0.82f);
-		inline const FLinearColor HairlineDivider(0.46f, 0.80f, 1.0f, 0.18f);
+		// Neutrals
+		inline const FLinearColor FrostIvory(0.957f, 0.969f, 0.980f, 1.0f);
+		inline const FLinearColor CoolMist(0.640f, 0.710f, 0.785f, 1.0f);
+		inline const FLinearColor SlateAsh(0.395f, 0.480f, 0.565f, 1.0f);
+		inline const FLinearColor IceHairline(0.490f, 0.745f, 0.900f, 0.22f);
 
-		inline const FLinearColor OnlineEmerald(0.24f, 0.92f, 0.64f, 1.0f);
-		inline const FLinearColor OfflineAmber(0.88f, 0.68f, 0.36f, 1.0f);
-		inline const FLinearColor AlertCrimsonBg(0.28f, 0.05f, 0.08f, 0.86f);
-		inline const FLinearColor AlertCrimsonRim(0.95f, 0.34f, 0.38f, 0.65f);
-		inline const FLinearColor AlertCrimsonText(1.0f, 0.72f, 0.72f, 1.0f);
+		// Semantic Status ONLY (Health, Ping, Eliminated, Alert)
+		inline const FLinearColor StatusHealthy(0.240f, 0.855f, 0.625f, 1.0f);
+		inline const FLinearColor StatusWarn(0.940f, 0.720f, 0.280f, 1.0f);
+		inline const FLinearColor StatusDanger(0.933f, 0.322f, 0.345f, 1.0f);
+		inline const FLinearColor AlertBg(0.240f, 0.050f, 0.075f, 0.90f);
 	}
 
 	struct FAnimalRosterInfo
@@ -44,10 +45,9 @@ namespace IceBrawlerUI
 		const TCHAR* Name;
 		const TCHAR* Role;
 		const TCHAR* TacticalNote;
-		FLinearColor Accent;
-		float PowerRatio;  // Derived from ServerConfig::PowerScale [0.88..1.24]
-		float WeightRatio; // Derived from ServerConfig::Mass [0.80..1.34]
-		float SpeedRatio;  // Derived from ServerConfig::SpeedScale [0.92..1.15]
+		float PowerRatio;  // From ServerConfig::PowerScale
+		float WeightRatio; // From ServerConfig::Mass
+		float SpeedRatio;  // From ServerConfig::SpeedScale
 		float PowerMul;
 		float WeightMul;
 		float SpeedMul;
@@ -57,29 +57,29 @@ namespace IceBrawlerUI
 	{
 		static const TArray<FAnimalRosterInfo> Roster = {
 			{
-				EAnimalChoice::PolarBear, TEXT("PolarBear"), TEXT("POLAR BEAR"), TEXT("ARCTIC JUGGERNAUT"),
-				TEXT("Frontline heavyweight: 1.18x mass resists ring-outs while +12 cm reach & 1.12x power control the center deck."),
-				FLinearColor(0.32f, 0.86f, 1.00f, 1.0f), 0.80f, 0.84f, 0.62f, 1.12f, 1.18f, 0.99f
+				EAnimalChoice::PolarBear, TEXT("PolarBear"), TEXT("Polar Bear"), TEXT("Arctic Juggernaut"),
+				TEXT("1.18x mass anchors center ice while +12 cm reach controls melee trades."),
+				0.80f, 0.84f, 0.62f, 1.12f, 1.18f, 0.99f
 			},
 			{
-				EAnimalChoice::GrizzlyBear, TEXT("GrizzlyBear"), TEXT("GRIZZLY BEAR"), TEXT("TITAN BRAWLER"),
-				TEXT("Maximum knockout force (1.24x power, +16 cm reach) and 1.34x tank mass. Built to launch rivals clear off the shelf."),
-				FLinearColor(0.96f, 0.62f, 0.26f, 1.0f), 1.00f, 1.00f, 0.48f, 1.24f, 1.34f, 0.92f
+				EAnimalChoice::GrizzlyBear, TEXT("GrizzlyBear"), TEXT("Grizzly Bear"), TEXT("Titan Brawler"),
+				TEXT("Peak knockback force (1.24x power, +16 cm reach) and highest ring-out resistance (1.34x mass)."),
+				1.00f, 1.00f, 0.48f, 1.24f, 1.34f, 0.92f
 			},
 			{
-				EAnimalChoice::ArcticWolf, TEXT("ArcticWolf"), TEXT("ARCTIC WOLF"), TEXT("PACK STRIKER"),
-				TEXT("Balanced pack duelist: 1.07x sprint speed and 1.02x punch power with steady +8 cm cleave reach."),
-				FLinearColor(0.46f, 0.80f, 1.00f, 1.0f), 0.68f, 0.60f, 0.78f, 1.02f, 0.96f, 1.07f
+				EAnimalChoice::ArcticWolf, TEXT("ArcticWolf"), TEXT("Arctic Wolf"), TEXT("Pack Striker"),
+				TEXT("1.07x sprint speed and 1.02x power with disciplined +8 cm strike reach."),
+				0.68f, 0.60f, 0.78f, 1.02f, 0.96f, 1.07f
 			},
 			{
-				EAnimalChoice::ArcticFox, TEXT("ArcticFox"), TEXT("ARCTIC FOX"), TEXT("FROST RUSHER"),
-				TEXT("Fastest runner on ice (1.15x speed, 1.22x accel). Ideal for darting angles and snapping safety ropes cleanly."),
-				FLinearColor(0.98f, 0.78f, 0.36f, 1.0f), 0.48f, 0.42f, 1.00f, 0.88f, 0.80f, 1.15f
+				EAnimalChoice::ArcticFox, TEXT("ArcticFox"), TEXT("Arctic Fox"), TEXT("Frost Rusher"),
+				TEXT("1.15x sprint speed and 1.22x ice carving grip. Built for rapid flanks and breaking safety ropes."),
+				0.48f, 0.42f, 1.00f, 0.88f, 0.80f, 1.15f
 			},
 			{
-				EAnimalChoice::SnowLeopard, TEXT("SnowLeopard"), TEXT("SNOW LEOPARD"), TEXT("ACROBAT STALKER"),
-				TEXT("Highest vertical leap (1.14x jump) with 1.12x speed and 1.15x carve grip for clutch rim dodges and aerial kicks."),
-				FLinearColor(0.76f, 0.56f, 0.98f, 1.0f), 0.60f, 0.52f, 0.92f, 0.96f, 0.88f, 1.12f
+				EAnimalChoice::SnowLeopard, TEXT("SnowLeopard"), TEXT("Snow Leopard"), TEXT("Acrobat Stalker"),
+				TEXT("Highest vertical leap (1.14x jump) paired with 1.12x speed for clutch edge recoveries."),
+				0.60f, 0.52f, 0.92f, 0.96f, 0.88f, 1.12f
 			},
 		};
 		return Roster;
@@ -99,253 +99,245 @@ namespace IceBrawlerUI
 
 	inline FLinearColor GetHealthColor(int32 Health)
 	{
-		if (Health > 60) return FLinearColor(0.22f, 0.88f, 0.94f, 1.0f);
-		if (Health > 30) return FLinearColor(0.98f, 0.78f, 0.34f, 1.0f);
-		return FLinearColor(0.96f, 0.32f, 0.36f, 1.0f);
+		if (Health > 60) return Palette::StatusHealthy;
+		if (Health > 30) return Palette::StatusWarn;
+		return Palette::StatusDanger;
 	}
 
 	inline const TCHAR* GetActionStateDisplay(uint8 ActionState, bool bEliminated)
 	{
-		if (bEliminated) return TEXT("ELIMINATED");
+		if (bEliminated) return TEXT("Eliminated");
 		switch (static_cast<IceBrawlerNet::EActionState>(ActionState))
 		{
-		case IceBrawlerNet::EActionState::Sprint:    return TEXT("SPRINTING");
-		case IceBrawlerNet::EActionState::Jump:      return TEXT("AIRBORNE");
-		case IceBrawlerNet::EActionState::Punch:     return TEXT("PUNCH STRIKE");
-		case IceBrawlerNet::EActionState::Kick:      return TEXT("HEAVY KICK");
-		case IceBrawlerNet::EActionState::Defend:    return TEXT("GUARD / PARRY");
-		case IceBrawlerNet::EActionState::Dodge:     return TEXT("DODGE DASH");
-		case IceBrawlerNet::EActionState::Fall:      return TEXT("FALLING!");
-		case IceBrawlerNet::EActionState::Knockdown: return TEXT("KNOCKED DOWN!");
-		case IceBrawlerNet::EActionState::Recovery:  return TEXT("RECOVERING");
-		case IceBrawlerNet::EActionState::Run:       return TEXT("RUNNING");
-		case IceBrawlerNet::EActionState::Walk:      return TEXT("MOVING");
-		default:                                     return TEXT("READY");
+		case IceBrawlerNet::EActionState::Sprint:    return TEXT("Sprinting");
+		case IceBrawlerNet::EActionState::Jump:      return TEXT("Airborne");
+		case IceBrawlerNet::EActionState::Punch:     return TEXT("Punch Strike");
+		case IceBrawlerNet::EActionState::Kick:      return TEXT("Heavy Kick");
+		case IceBrawlerNet::EActionState::Defend:    return TEXT("Guarding");
+		case IceBrawlerNet::EActionState::Dodge:     return TEXT("Dodge Dash");
+		case IceBrawlerNet::EActionState::Fall:      return TEXT("Falling");
+		case IceBrawlerNet::EActionState::Knockdown: return TEXT("Knocked Down");
+		case IceBrawlerNet::EActionState::Recovery:  return TEXT("Recovering");
+		case IceBrawlerNet::EActionState::Run:       return TEXT("Running");
+		case IceBrawlerNet::EActionState::Walk:      return TEXT("Moving");
+		default:                                     return TEXT("Ready");
 		}
-	}
-
-	inline FSlateFontInfo MakeFont(const FName& Typeface, float Size, int32 LetterSpacing = 0)
-	{
-		FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle(Typeface, Size);
-		Font.LetterSpacing = LetterSpacing;
-		return Font;
 	}
 
 	struct FIceBrawlerUITheme
 	{
-		TStrongObjectPtr<UTexture2D> MenuBackdropTex;
-		TStrongObjectPtr<UTexture2D> MenuVignetteTex;
-		TStrongObjectPtr<UTexture2D> PortraitTextures[5];
+		// Bundled Custom Fonts (Zero Roboto/Inter!)
+		TSharedPtr<const FCompositeFont> DisplaySerifFont;
+		TSharedPtr<const FCompositeFont> BodyRegularFont;
+		TSharedPtr<const FCompositeFont> BodyMediumFont;
+		TSharedPtr<const FCompositeFont> BodyBoldFont;
+		TSharedPtr<const FCompositeFont> CondensedNumericFont;
+
+		TArray<TStrongObjectPtr<UTexture2D>> OwnedTextures;
 
 		FSlateBrush MenuBackdropBrush;
 		FSlateBrush MenuVignetteBrush;
-		FSlateBrush PortraitBrushes[5];
 		bool bHasBackdropTexture = false;
 		bool bHasVignetteTexture = false;
+
+		FSlateBrush PortraitBrushes[5];
 		bool bHasPortrait[5]{};
 
-		TUniquePtr<FSlateRoundedBoxBrush> GlassCardBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> SubCardBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> TopPillBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> AccentPillGoldBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> StatusDotOfflineBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> StatusDotOnlineBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> DividerBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> ErrorBannerBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> WhiteRounded6Brush;
-		TUniquePtr<FSlateRoundedBoxBrush> WhiteRounded10Brush;
-		TUniquePtr<FSlateRoundedBoxBrush> WhiteRounded14Brush;
-		TUniquePtr<FSlateRoundedBoxBrush> StatTrackBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> KeycapBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> BannerGoldBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> BannerCrimsonBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> CardFrameNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> CardFrameSelectedBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> CardFrameTakenBrush;
+		// Sculpted 9-Slice Chamfered Glacial Plates
+		FSlateBrush PlateGlassBrush;
+		FSlateBrush PlateSubBrush;
+		FSlateBrush PlateGoldActiveBrush;
+		FSlateBrush BtnBrassBrush;
+		FSlateBrush BtnBrassHoverBrush;
+		FSlateBrush BtnSlateBrush;
+		FSlateBrush BtnSlateHoverBrush;
+		FSlateBrush InputNormalBrush;
+		FSlateBrush InputFocusBrush;
 
-		TUniquePtr<FSlateRoundedBoxBrush> InputNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> InputHoverBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> InputFocusBrush;
+		// Minimal Icons
+		FSlateBrush IconCrownBrush;
+		FSlateBrush IconSkullBrush;
+		FSlateBrush IconStrikeBrush;
+		FSlateBrush IconRopeBrush;
+		bool bHasIconCrown = false;
+		bool bHasIconSkull = false;
+		bool bHasIconStrike = false;
+		bool bHasIconRope = false;
+
 		FEditableTextBoxStyle InputStyle;
-
-		TUniquePtr<FSlateRoundedBoxBrush> PrimaryNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> PrimaryHoverBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> PrimaryPressBrush;
-		FButtonStyle PrimaryButtonStyle;
-
-		TUniquePtr<FSlateRoundedBoxBrush> GoldNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> GoldHoverBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> GoldPressBrush;
-		FButtonStyle GoldButtonStyle;
-
-		TUniquePtr<FSlateRoundedBoxBrush> GhostNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> GhostHoverBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> GhostPressBrush;
+		FButtonStyle BrassButtonStyle;
+		FButtonStyle SlateButtonStyle;
 		FButtonStyle GhostButtonStyle;
-
-		TUniquePtr<FSlateRoundedBoxBrush> DangerGhostNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> DangerGhostHoverBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> DangerGhostPressBrush;
 		FButtonStyle DangerGhostButtonStyle;
-
-		TUniquePtr<FSlateRoundedBoxBrush> CardBtnNormalBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> CardBtnHoverBrush;
-		TUniquePtr<FSlateRoundedBoxBrush> CardBtnPressBrush;
 		FButtonStyle CardButtonStyle;
+		FSlateBrush CardHoverOverlayBrush;
+
+		TSharedPtr<const FCompositeFont> LoadFontFile(const TCHAR* Filename, const FName& StyleName)
+		{
+			const FString FontPath = FPaths::ProjectContentDir() / TEXT("UI/Fonts") / Filename;
+			if (FPaths::FileExists(FontPath))
+			{
+				return MakeShared<FStandaloneCompositeFont>(StyleName, FontPath, EFontHinting::Auto, EFontLoadingPolicy::LazyLoad);
+			}
+			return nullptr;
+		}
+
+		bool LoadUITexture(const TCHAR* AssetName, FSlateBrush& OutBrush, bool bAsNineSlice = false, float MarginRatio = 0.17f)
+		{
+			const FString Path = FString::Printf(TEXT("/Game/UI/Textures/%s.%s"), AssetName, AssetName);
+			if (UTexture2D* Tex = LoadObject<UTexture2D>(nullptr, *Path))
+			{
+				OwnedTextures.Emplace(Tex);
+				OutBrush = FSlateBrush();
+				OutBrush.SetResourceObject(Tex);
+				OutBrush.ImageSize = FVector2D(Tex->GetSizeX(), Tex->GetSizeY());
+				if (bAsNineSlice)
+				{
+					OutBrush.DrawAs = ESlateBrushDrawType::Box;
+					OutBrush.Margin = FMargin(MarginRatio);
+				}
+				else
+				{
+					OutBrush.DrawAs = ESlateBrushDrawType::Image;
+				}
+				return true;
+			}
+			return false;
+		}
+
+		FSlateFontInfo FontDisplay(float Size, int32 Tracking = 20) const
+		{
+			FSlateFontInfo Info = DisplaySerifFont.IsValid()
+				? FSlateFontInfo(DisplaySerifFont, Size)
+				: FCoreStyle::GetDefaultFontStyle("Bold", Size);
+			Info.LetterSpacing = Tracking;
+			return Info;
+		}
+
+		FSlateFontInfo FontNumeric(float Size, int32 Tracking = 20) const
+		{
+			FSlateFontInfo Info = CondensedNumericFont.IsValid()
+				? FSlateFontInfo(CondensedNumericFont, Size)
+				: FCoreStyle::GetDefaultFontStyle("Black", Size);
+			Info.LetterSpacing = Tracking;
+			return Info;
+		}
+
+		FSlateFontInfo FontBody(float Size, bool bBold = false, int32 Tracking = 0) const
+		{
+			const TSharedPtr<const FCompositeFont>& Chosen = bBold ? BodyBoldFont : BodyMediumFont;
+			FSlateFontInfo Info = Chosen.IsValid()
+				? FSlateFontInfo(Chosen, Size)
+				: FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
+			Info.LetterSpacing = Tracking;
+			return Info;
+		}
+
+		FSlateFontInfo FontLight(float Size, int32 Tracking = 0) const
+		{
+			FSlateFontInfo Info = BodyRegularFont.IsValid()
+				? FSlateFontInfo(BodyRegularFont, Size)
+				: FCoreStyle::GetDefaultFontStyle("Regular", Size);
+			Info.LetterSpacing = Tracking;
+			return Info;
+		}
 
 		void Initialize()
 		{
-			if (UTexture2D* Backdrop = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/Textures/T_UI_MenuBackdrop.T_UI_MenuBackdrop")))
-			{
-				MenuBackdropTex.Reset(Backdrop);
-				MenuBackdropBrush = FSlateBrush();
-				MenuBackdropBrush.SetResourceObject(Backdrop);
-				MenuBackdropBrush.ImageSize = FVector2D(Backdrop->GetSizeX(), Backdrop->GetSizeY());
-				MenuBackdropBrush.DrawAs = ESlateBrushDrawType::Image;
-				bHasBackdropTexture = true;
-			}
+			DisplaySerifFont     = LoadFontFile(TEXT("constanb.ttf"), TEXT("ConstantiaBold"));
+			BodyRegularFont      = LoadFontFile(TEXT("DUBAI-REGULAR.TTF"), TEXT("DubaiRegular"));
+			BodyMediumFont       = LoadFontFile(TEXT("DUBAI-MEDIUM.TTF"), TEXT("DubaiMedium"));
+			BodyBoldFont         = LoadFontFile(TEXT("DUBAI-BOLD.TTF"), TEXT("DubaiBold"));
+			CondensedNumericFont = LoadFontFile(TEXT("TCCEB.TTF"), TEXT("TwCenCondensedBold"));
 
-			if (UTexture2D* Vignette = LoadObject<UTexture2D>(nullptr, TEXT("/Game/UI/Textures/T_UI_MenuVignette.T_UI_MenuVignette")))
-			{
-				MenuVignetteTex.Reset(Vignette);
-				MenuVignetteBrush = FSlateBrush();
-				MenuVignetteBrush.SetResourceObject(Vignette);
-				MenuVignetteBrush.ImageSize = FVector2D(Vignette->GetSizeX(), Vignette->GetSizeY());
-				MenuVignetteBrush.DrawAs = ESlateBrushDrawType::Image;
-				bHasVignetteTexture = true;
-			}
+			bHasBackdropTexture = LoadUITexture(TEXT("T_UI_MenuBackdrop"), MenuBackdropBrush, false);
+			bHasVignetteTexture = LoadUITexture(TEXT("T_UI_MenuVignette"), MenuVignetteBrush, false);
 
 			const TArray<FAnimalRosterInfo>& Roster = GetAnimalRoster();
 			for (int32 i = 0; i < Roster.Num() && i < 5; ++i)
 			{
-				const FString Path = FString::Printf(TEXT("/Game/UI/Textures/T_Portrait_%s.T_Portrait_%s"), Roster[i].AssetKey, Roster[i].AssetKey);
-				if (UTexture2D* Portrait = LoadObject<UTexture2D>(nullptr, *Path))
-				{
-					PortraitTextures[i].Reset(Portrait);
-					PortraitBrushes[i] = FSlateBrush();
-					PortraitBrushes[i].SetResourceObject(Portrait);
-					PortraitBrushes[i].ImageSize = FVector2D(Portrait->GetSizeX(), Portrait->GetSizeY());
-					PortraitBrushes[i].DrawAs = ESlateBrushDrawType::Image;
-					bHasPortrait[i] = true;
-				}
+				const FString Name = FString::Printf(TEXT("T_Portrait_%s"), Roster[i].AssetKey);
+				bHasPortrait[i] = LoadUITexture(*Name, PortraitBrushes[i], false);
 			}
 
-			GlassCardBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::FrostedPanel, 18.0f, Palette::IceRim, 1.25f);
-			SubCardBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::FrostedSubCard, 12.0f, FLinearColor(0.45f, 0.80f, 1.0f, 0.16f), 1.0f);
-			TopPillBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::FrostedPill, 14.0f, Palette::IceRim, 1.0f);
-			AccentPillGoldBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::GoldAccent, 2.0f);
-			StatusDotOfflineBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::OfflineAmber, 4.0f);
-			StatusDotOnlineBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::OnlineEmerald, 4.0f);
-			DividerBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::HairlineDivider, 1.0f);
-			ErrorBannerBrush = MakeUnique<FSlateRoundedBoxBrush>(Palette::AlertCrimsonBg, 10.0f, Palette::AlertCrimsonRim, 1.0f);
+			auto MakeFallback = [](const FLinearColor& C) -> FSlateBrush
+			{
+				FSlateBrush B = *FCoreStyle::Get().GetBrush("WhiteBrush");
+				B.TintColor = FSlateColor(C);
+				return B;
+			};
 
-			WhiteRounded6Brush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 6.0f);
-			WhiteRounded10Brush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 10.0f);
-			WhiteRounded14Brush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 14.0f);
-			StatTrackBrush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor(0.06f, 0.12f, 0.22f, 0.90f), 4.0f);
-			KeycapBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.06f, 0.14f, 0.25f, 0.92f), 5.0f, FLinearColor(0.45f, 0.82f, 1.0f, 0.35f), 1.0f);
-			BannerGoldBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.032f, 0.065f, 0.130f, 0.90f), 14.0f, FLinearColor(0.98f, 0.80f, 0.42f, 0.85f), 1.6f);
-			BannerCrimsonBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.14f, 0.03f, 0.06f, 0.90f), 14.0f, FLinearColor(0.96f, 0.34f, 0.38f, 0.85f), 1.6f);
+			if (!LoadUITexture(TEXT("T_UI_Plate_Glass"), PlateGlassBrush, true, 0.16f))      PlateGlassBrush = MakeFallback(Palette::SlateSurface);
+			if (!LoadUITexture(TEXT("T_UI_Plate_Sub"), PlateSubBrush, true, 0.14f))          PlateSubBrush = MakeFallback(Palette::SlateRecessed);
+			if (!LoadUITexture(TEXT("T_UI_Plate_GoldActive"), PlateGoldActiveBrush, true, 0.16f)) PlateGoldActiveBrush = MakeFallback(Palette::SlateSurface);
+			if (!LoadUITexture(TEXT("T_UI_Btn_Brass"), BtnBrassBrush, true, 0.16f))          BtnBrassBrush = MakeFallback(Palette::PolarBrass);
+			if (!LoadUITexture(TEXT("T_UI_Btn_BrassHover"), BtnBrassHoverBrush, true, 0.16f)) BtnBrassHoverBrush = MakeFallback(Palette::PolarBrassBright);
+			if (!LoadUITexture(TEXT("T_UI_Btn_Slate"), BtnSlateBrush, true, 0.16f))          BtnSlateBrush = MakeFallback(Palette::SlateSurface);
+			if (!LoadUITexture(TEXT("T_UI_Btn_SlateHover"), BtnSlateHoverBrush, true, 0.16f)) BtnSlateHoverBrush = MakeFallback(Palette::SlateTrack);
+			if (!LoadUITexture(TEXT("T_UI_Input_Normal"), InputNormalBrush, true, 0.14f))    InputNormalBrush = MakeFallback(Palette::SlateRecessed);
+			if (!LoadUITexture(TEXT("T_UI_Input_Focus"), InputFocusBrush, true, 0.14f))      InputFocusBrush = MakeFallback(Palette::SlateSurface);
 
-			CardFrameNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.025f, 0.058f, 0.122f, 0.90f), 14.0f, FLinearColor(0.45f, 0.80f, 1.0f, 0.22f), 1.15f);
-			CardFrameSelectedBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.045f, 0.115f, 0.225f, 0.98f), 14.0f, FLinearColor(0.98f, 0.80f, 0.42f, 0.96f), 2.10f);
-			CardFrameTakenBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.018f, 0.036f, 0.075f, 0.72f), 14.0f, FLinearColor(0.32f, 0.44f, 0.58f, 0.18f), 1.0f);
-
-			InputNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.035f, 0.075f, 0.155f, 0.88f), 10.0f, FLinearColor(0.40f, 0.72f, 0.95f, 0.25f), 1.0f);
-			InputHoverBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.048f, 0.098f, 0.195f, 0.94f), 10.0f, FLinearColor(0.45f, 0.82f, 1.0f, 0.50f), 1.2f);
-			InputFocusBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.055f, 0.115f, 0.225f, 0.98f), 10.0f, Palette::GlacierCyan, 1.5f);
+			bHasIconCrown  = LoadUITexture(TEXT("T_Icon_Crown"), IconCrownBrush, false);
+			bHasIconSkull  = LoadUITexture(TEXT("T_Icon_Skull"), IconSkullBrush, false);
+			bHasIconStrike = LoadUITexture(TEXT("T_Icon_Strike"), IconStrikeBrush, false);
+			bHasIconRope   = LoadUITexture(TEXT("T_Icon_Rope"), IconRopeBrush, false);
 
 			FTextBlockStyle InputTextStyle = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText");
-			InputTextStyle.SetFont(MakeFont("Medium", 13.0f));
-			InputTextStyle.SetColorAndOpacity(FSlateColor(Palette::FrostWhite));
+			InputTextStyle.SetFont(FontBody(13.0f, false));
+			InputTextStyle.SetColorAndOpacity(FSlateColor(Palette::FrostIvory));
 
 			InputStyle = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
 			InputStyle
-				.SetBackgroundImageNormal(*InputNormalBrush)
-				.SetBackgroundImageHovered(*InputHoverBrush)
-				.SetBackgroundImageFocused(*InputFocusBrush)
-				.SetBackgroundImageReadOnly(*InputNormalBrush)
+				.SetBackgroundImageNormal(InputNormalBrush)
+				.SetBackgroundImageHovered(InputFocusBrush)
+				.SetBackgroundImageFocused(InputFocusBrush)
+				.SetBackgroundImageReadOnly(InputNormalBrush)
 				.SetPadding(FMargin(14.0f, 10.0f))
 				.SetTextStyle(InputTextStyle)
-				.SetForegroundColor(FSlateColor(Palette::FrostWhite))
-				.SetFocusedForegroundColor(FSlateColor(Palette::FrostWhite));
+				.SetForegroundColor(FSlateColor(Palette::FrostIvory))
+				.SetFocusedForegroundColor(FSlateColor(Palette::FrostIvory));
 
-			PrimaryNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.065f, 0.36f, 0.56f, 0.95f), 12.0f, FLinearColor(0.42f, 0.88f, 1.0f, 0.72f), 1.25f);
-			PrimaryHoverBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.095f, 0.48f, 0.72f, 1.0f), 12.0f, FLinearColor(0.68f, 0.94f, 1.0f, 0.95f), 1.5f);
-			PrimaryPressBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.045f, 0.28f, 0.44f, 1.0f), 12.0f, Palette::GlacierCyan, 1.25f);
-
-			PrimaryButtonStyle = FButtonStyle()
-				.SetNormal(*PrimaryNormalBrush)
-				.SetHovered(*PrimaryHoverBrush)
-				.SetPressed(*PrimaryPressBrush)
+			BrassButtonStyle = FButtonStyle()
+				.SetNormal(BtnBrassBrush)
+				.SetHovered(BtnBrassHoverBrush)
+				.SetPressed(BtnBrassBrush)
 				.SetNormalPadding(FMargin(18.0f, 12.0f))
 				.SetPressedPadding(FMargin(18.0f, 13.0f, 18.0f, 11.0f));
 
-			GoldNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.082f, 0.125f, 0.205f, 0.92f), 12.0f, FLinearColor(0.96f, 0.76f, 0.36f, 0.62f), 1.25f);
-			GoldHoverBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.145f, 0.195f, 0.275f, 0.98f), 12.0f, FLinearColor(1.0f, 0.84f, 0.48f, 0.95f), 1.5f);
-			GoldPressBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.060f, 0.095f, 0.160f, 1.0f), 12.0f, Palette::GoldAccent, 1.25f);
-
-			GoldButtonStyle = FButtonStyle()
-				.SetNormal(*GoldNormalBrush)
-				.SetHovered(*GoldHoverBrush)
-				.SetPressed(*GoldPressBrush)
+			SlateButtonStyle = FButtonStyle()
+				.SetNormal(BtnSlateBrush)
+				.SetHovered(BtnSlateHoverBrush)
+				.SetPressed(BtnSlateBrush)
 				.SetNormalPadding(FMargin(18.0f, 12.0f))
 				.SetPressedPadding(FMargin(18.0f, 13.0f, 18.0f, 11.0f));
 
-			GhostNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.05f, 0.10f, 0.18f, 0.55f), 10.0f, FLinearColor(0.55f, 0.80f, 1.0f, 0.22f), 1.0f);
-			GhostHoverBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.10f, 0.18f, 0.30f, 0.82f), 10.0f, FLinearColor(0.55f, 0.85f, 1.0f, 0.55f), 1.2f);
-			GhostPressBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.04f, 0.08f, 0.15f, 0.90f), 10.0f, Palette::IceRimBright, 1.0f);
+			FSlateBrush GhostNorm = *FCoreStyle::Get().GetBrush("WhiteBrush");
+			GhostNorm.TintColor = FSlateColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
+			FSlateBrush GhostHover = *FCoreStyle::Get().GetBrush("WhiteBrush");
+			GhostHover.TintColor = FSlateColor(FLinearColor(0.90f, 0.71f, 0.36f, 0.14f));
+			FSlateBrush DangerHover = *FCoreStyle::Get().GetBrush("WhiteBrush");
+			DangerHover.TintColor = FSlateColor(FLinearColor(0.85f, 0.22f, 0.28f, 0.25f));
 
 			GhostButtonStyle = FButtonStyle()
-				.SetNormal(*GhostNormalBrush)
-				.SetHovered(*GhostHoverBrush)
-				.SetPressed(*GhostPressBrush)
-				.SetNormalPadding(FMargin(14.0f, 9.0f))
-				.SetPressedPadding(FMargin(14.0f, 10.0f, 14.0f, 8.0f));
-
-			DangerGhostNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.05f, 0.08f, 0.14f, 0.40f), 9.0f, FLinearColor(0.50f, 0.65f, 0.80f, 0.18f), 1.0f);
-			DangerGhostHoverBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.28f, 0.06f, 0.10f, 0.78f), 9.0f, FLinearColor(0.95f, 0.38f, 0.42f, 0.65f), 1.1f);
-			DangerGhostPressBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.20f, 0.04f, 0.07f, 0.90f), 9.0f, FLinearColor(0.95f, 0.38f, 0.42f, 0.80f), 1.0f);
+				.SetNormal(GhostNorm)
+				.SetHovered(GhostHover)
+				.SetPressed(GhostHover)
+				.SetNormalPadding(FMargin(12.0f, 7.0f))
+				.SetPressedPadding(FMargin(12.0f, 8.0f, 12.0f, 6.0f));
 
 			DangerGhostButtonStyle = FButtonStyle()
-				.SetNormal(*DangerGhostNormalBrush)
-				.SetHovered(*DangerGhostHoverBrush)
-				.SetPressed(*DangerGhostPressBrush)
-				.SetNormalPadding(FMargin(14.0f, 8.0f))
-				.SetPressedPadding(FMargin(14.0f, 9.0f, 14.0f, 7.0f));
+				.SetNormal(GhostNorm)
+				.SetHovered(DangerHover)
+				.SetPressed(DangerHover)
+				.SetNormalPadding(FMargin(12.0f, 7.0f))
+				.SetPressedPadding(FMargin(12.0f, 8.0f, 12.0f, 6.0f));
 
-			// Transparent overlay button for fighter cards so outer SBorder drives selected/taken/hover states cleanly
-			CardBtnNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor(0.0f, 0.0f, 0.0f, 0.0f), 14.0f);
-			CardBtnHoverBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.32f, 0.78f, 1.0f, 0.08f), 14.0f, FLinearColor(0.45f, 0.88f, 1.0f, 0.55f), 1.5f);
-			CardBtnPressBrush = MakeUnique<FSlateRoundedBoxBrush>(
-				FLinearColor(0.22f, 0.65f, 0.92f, 0.14f), 14.0f, Palette::GoldAccent, 1.5f);
-
+			CardHoverOverlayBrush = *FCoreStyle::Get().GetBrush("WhiteBrush");
+			CardHoverOverlayBrush.TintColor = FSlateColor(FLinearColor(0.95f, 0.80f, 0.45f, 0.08f));
 			CardButtonStyle = FButtonStyle()
-				.SetNormal(*CardBtnNormalBrush)
-				.SetHovered(*CardBtnHoverBrush)
-				.SetPressed(*CardBtnPressBrush)
+				.SetNormal(GhostNorm)
+				.SetHovered(CardHoverOverlayBrush)
+				.SetPressed(CardHoverOverlayBrush)
 				.SetNormalPadding(FMargin(0.0f))
 				.SetPressedPadding(FMargin(0.0f, 1.0f, 0.0f, 0.0f));
 		}
@@ -362,13 +354,11 @@ namespace IceBrawlerUI
 
 		void Reset()
 		{
-			MenuBackdropTex.Reset();
-			MenuVignetteTex.Reset();
+			OwnedTextures.Reset();
 			bHasBackdropTexture = false;
 			bHasVignetteTexture = false;
 			for (int32 i = 0; i < 5; ++i)
 			{
-				PortraitTextures[i].Reset();
 				bHasPortrait[i] = false;
 			}
 		}
