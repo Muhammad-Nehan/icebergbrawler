@@ -23,15 +23,15 @@ else:
 
 
 def make_ue_mat(folder, name, rgb, roughness=0.6, specular=0.4, emissive=None):
-    """Create or update a simple Arena PBR material."""
+    """Load existing Arena material safely or create a new PBR material if missing."""
     if not eal.does_directory_exist(folder):
         eal.make_directory(folder)
     path = f"{folder}/{name}"
     if eal.does_asset_exist(path):
-        mat = eal.load_asset(path)
-    else:
-        mat = asset_tools.create_asset(name, folder, unreal.Material, mat_factory)
-    mel.delete_all_material_expressions(mat)
+        # Return existing asset directly; DeleteAllMaterialExpressions asserts !IsRooted() in UE 5.5
+        return eal.load_asset(path)
+
+    mat = asset_tools.create_asset(name, folder, unreal.Material, mat_factory)
 
     col = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, -100)
     col.set_editor_property("constant", unreal.LinearColor(rgb[0], rgb[1], rgb[2], 1.0))
@@ -113,8 +113,10 @@ def import_animal(name):
     dest_dir = f"/Game/Animals/{name}"
     anim_dest = f"{dest_dir}/Animations"
 
-    # Remove stale assets so old 21-bone skeletons never clash with the new 28-bone combat rigs
+    # Remove stale assets cleanly so old 21-bone skeletons never clash with the new 28-bone combat rigs
     if eal.does_directory_exist(dest_dir):
+        for asset_path in eal.list_assets(dest_dir, recursive=True, include_folder=False):
+            eal.delete_asset(asset_path)
         eal.delete_directory(dest_dir)
 
     # 1. Import SkeletalMesh + embedded textures/materials
@@ -139,9 +141,15 @@ def import_animal(name):
     asset_tools.import_asset_tasks([skm_task])
 
     skel_path = f"{dest_dir}/SKM_{name}_Skeleton"
-    skeleton = eal.load_asset(skel_path)
+    skeleton = eal.load_asset(skel_path) if eal.does_asset_exist(skel_path) else None
     if skeleton is None:
-        unreal.log_error(f"Missing skeleton at {skel_path}")
+        for asset_path in eal.list_assets(dest_dir, recursive=True, include_folder=False):
+            obj = eal.load_asset(asset_path)
+            if isinstance(obj, unreal.Skeleton):
+                skeleton = obj
+                break
+    if skeleton is None:
+        unreal.log_error(f"Missing skeleton in {dest_dir}")
         return
 
     # 2. Import 13 Animations
