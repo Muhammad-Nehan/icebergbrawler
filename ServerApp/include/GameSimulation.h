@@ -56,9 +56,10 @@ namespace IceBrawlerServer
 
 		void SimulatePlayerPhysics(FServerPlayer* P, float DeltaSec, double CurrentTimeSec);
 		void SimulateWaterSink(FServerPlayer* P, float DeltaSec, double CurrentTimeSec);
+		void ResolveArenaObstacleCollisions(FServerPlayer* P, double CurrentTimeSec);
 		void ResolvePlayerCollisions(double CurrentTimeSec);
 		void PerformMeleeAttack(FServerPlayer* Attacker, bool IsKick, double CurrentTimeSec);
-		void ApplyKnockbackAndCheckKnockdown(FServerPlayer* Target, float DirX, float DirY, float Impulse, double CurrentTimeSec);
+		void ApplyKnockbackAndCheckKnockdown(FServerPlayer* Target, float DirX, float DirY, float Impulse, float UpwardPopZ, double CurrentTimeSec);
 		void EliminatePlayer(FServerPlayer* Player, double CurrentTimeSec);
 		void ProcessScheduledEvents(double CurrentTimeSec);
 		uint8_t GetLockedAnimalsMask() const;
@@ -69,6 +70,7 @@ namespace IceBrawlerServer
 
 		IceBrawlerNet::EMatchPhase MatchPhase = IceBrawlerNet::EMatchPhase::Matchmaking;
 		uint8_t CurrentRound = 1;
+		uint8_t BrokenRopesMask = 0;
 		uint32_t ServerTickCounter = 0;
 		float PhaseTimerSec = IceBrawlerNet::MATCHMAKING_DURATION_SEC;
 		float RoundEndDelayTimer = -1.0f;

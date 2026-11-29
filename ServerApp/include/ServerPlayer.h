@@ -50,15 +50,25 @@ namespace IceBrawlerServer
 		double EliminationTime = 0.0;
 		IceBrawlerNet::EActionState ActionState = IceBrawlerNet::EActionState::Idle;
 
-		// Latest validated input
+		// Latest validated input & edge/buffer helpers
 		IceBrawlerNet::FClientInputPayload LatestInput{};
+		uint8_t PrevInputButtons = 0;
+		double JumpBufferEnd = 0.0;
+		double PunchBufferEnd = 0.0;
+		double KickBufferEnd = 0.0;
+		double DodgeBufferEnd = 0.0;
 
 		// Cooldowns & Timers
+		double LastGroundedTime = 0.0;
 		double AttackCooldownEnd = 0.0;
+		double DefendStartTime = 0.0;
 		double DefendCooldownEnd = 0.0;
 		double DefendActiveEnd = 0.0;
 		double DodgeCooldownEnd = 0.0;
 		double DodgeActiveEnd = 0.0;
+		double SprintChargeCooldownEnd = 0.0;
+		double ObstacleBounceCooldownEnd = 0.0;
+		double HitstunEnd = 0.0;
 		double KnockdownEnd = 0.0;
 		double ActionAnimEnd = 0.0;
 		bool InZeroHpFinalChance = false;

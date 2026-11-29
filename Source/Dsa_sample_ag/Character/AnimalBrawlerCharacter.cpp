@@ -4,11 +4,15 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 
 AAnimalBrawlerCharacter::AAnimalBrawlerCharacter()
 {
@@ -25,22 +29,51 @@ AAnimalBrawlerCharacter::AAnimalBrawlerCharacter()
 	GetCharacterMovement()->SetMovementMode(MOVE_None);
 	GetCharacterMovement()->SetComponentTickEnabled(false);
 
-	GetMesh()->SetRelativeLocation(FVector(0.0f, 0.0f, -92.0f));
+	// Actor-aligned pivot at ground contact level so procedural pitch/roll/squash work cleanly
+	VisualPivot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualPivot"));
+	VisualPivot->SetupAttachment(GetCapsuleComponent());
+	VisualPivot->SetRelativeLocation(FVector(0.0f, 0.0f, -92.0f));
+
+	GetMesh()->SetupAttachment(VisualPivot);
+	GetMesh()->SetRelativeLocation(FVector::ZeroVector);
 	GetMesh()->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 	GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+
+	// Glowing icy foot-halo visible when guarding (Defend stance)
+	GuardAuraMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("GuardAuraMesh"));
+	GuardAuraMesh->SetupAttachment(GetCapsuleComponent());
+	GuardAuraMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -86.0f));
+	GuardAuraMesh->SetRelativeScale3D(FVector(1.55f, 1.55f, 0.045f));
+	GuardAuraMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GuardAuraMesh->SetCastShadow(false);
+	GuardAuraMesh->SetVisibility(false);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylFinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GuardMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_IceRing.M_Arena_IceRing"));
+	if (CylFinder.Succeeded())
+	{
+		GuardAuraMesh->SetStaticMesh(CylFinder.Object);
+	}
+	if (GuardMatFinder.Succeeded())
+	{
+		GuardAuraMesh->SetMaterial(0, GuardMatFinder.Object);
+	}
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
 	CameraBoom->TargetArmLength = 540.0f;
-	CameraBoom->SocketOffset = FVector(0.0f, 0.0f, 110.0f);
+	CameraBoom->SocketOffset = FVector(0.0f, 0.0f, 114.0f);
 	CameraBoom->bDoCollisionTest = false; // Guarantees true TPP, never snaps into FPP
 	CameraBoom->bEnableCameraLag = true;
-	CameraBoom->CameraLagSpeed = 12.0f;
+	CameraBoom->CameraLagSpeed = 14.0f;
+	CameraBoom->bEnableCameraRotationLag = true;
+	CameraBoom->CameraRotationLagSpeed = 14.0f;
 	CameraBoom->bUsePawnControlRotation = true;
 
 	FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false;
+	FollowCamera->FieldOfView = 90.0f;
 
 	NameplateText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("NameplateText"));
 	NameplateText->SetupAttachment(RootComponent);
@@ -52,6 +85,15 @@ AAnimalBrawlerCharacter::AAnimalBrawlerCharacter()
 void AAnimalBrawlerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+}
+
+AIcebergArenaActor* AAnimalBrawlerCharacter::GetArenaActor()
+{
+	if (!CachedArena.IsValid() && GetWorld() != nullptr)
+	{
+		CachedArena = Cast<AIcebergArenaActor>(UGameplayStatics::GetActorOfClass(GetWorld(), AIcebergArenaActor::StaticClass()));
+	}
+	return CachedArena.Get();
 }
 
 void AAnimalBrawlerCharacter::ConfigurePlayer(int32 InPlayerId, bool bInIsLocalPlayer, EAnimalChoice InAnimal, const FString& InPlayerName, UIceBrawlerGameConfig* InConfig)
@@ -70,6 +112,24 @@ void AAnimalBrawlerCharacter::ConfigurePlayer(int32 InPlayerId, bool bInIsLocalP
 	LoadAnimalMeshAndAnimations();
 	bHasTriggeredSeaSplash = false;
 	bHasReceivedSnapshot = false;
+	CurrentHealth = 100;
+	bEliminated = false;
+	bSkippedElimAnim = false;
+	CurrentServerVel = FVector::ZeroVector;
+	PrevServerVel = FVector::ZeroVector;
+	CurrentPivotTilt = FRotator::ZeroRotator;
+	SquashOffsetZ = 0.0f;
+	SquashVelZ = 0.0f;
+	CameraShakeAmp = 0.0f;
+	if (VisualPivot != nullptr)
+	{
+		VisualPivot->SetRelativeRotation(FRotator::ZeroRotator);
+		VisualPivot->SetRelativeScale3D(FVector(1.0f));
+	}
+	if (GuardAuraMesh != nullptr)
+	{
+		GuardAuraMesh->SetVisibility(false);
+	}
 	PlayStateAnimation(static_cast<uint8>(IceBrawlerNet::EActionState::Idle));
 }
 
@@ -146,6 +206,16 @@ void AAnimalBrawlerCharacter::PlayStateAnimation(uint8 NewState)
 	}
 }
 
+void AAnimalBrawlerCharacter::TriggerImpactFeedback(float Intensity)
+{
+	const float Clamped = FMath::Clamp(Intensity, 0.1f, 2.0f);
+	SquashVelZ = -5.5f * Clamped;
+	if (bIsLocalPlayer)
+	{
+		CameraShakeAmp = FMath::Max(CameraShakeAmp, 14.0f * Clamped);
+	}
+}
+
 void AAnimalBrawlerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
@@ -201,9 +271,10 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 		if (bIsLocalPlayer && !bEliminated)
 		{
 			InputSendAccum += DeltaTime;
-			if (InputSendAccum >= (1.0f / 60.0f))
+			constexpr float Step60Hz = 1.0f / 60.0f;
+			if (InputSendAccum >= Step60Hz)
 			{
-				InputSendAccum = 0.0f;
+				InputSendAccum = FMath::Fmod(InputSendAccum, Step60Hz);
 				uint8 Buttons = 0;
 				if (bSprintHeld) Buttons |= IceBrawlerNet::BTN_Sprint;
 				if (bJumpHeld) Buttons |= IceBrawlerNet::BTN_Jump;
@@ -227,12 +298,146 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 			ApplyServerSnapshot(Snap, DeltaTime);
 		}
 	}
+
+	// Update procedural tilt, ice-carving banking, squash-and-stretch, dust, guard aura, and camera feel
+	const float Dt = FMath::Min(DeltaTime, 0.05f);
+	const float SafeDt = FMath::Max(Dt, 0.008f);
+	const FVector Vel2D(CurrentServerVel.X, CurrentServerVel.Y, 0.0f);
+	const float Speed2D = Vel2D.Size();
+	const FVector ActorFwd = GetActorForwardVector().GetSafeNormal2D();
+	const FVector ActorRight = GetActorRightVector().GetSafeNormal2D();
+	const float ForwardSpeed = FVector::DotProduct(Vel2D, ActorFwd);
+	const float RightSpeed = FVector::DotProduct(Vel2D, ActorRight);
+
+	const float CurYaw = GetActorRotation().Yaw;
+	const float YawVelDeg = FMath::UnwindDegrees(CurYaw - PrevVisualYaw) / SafeDt;
+	PrevVisualYaw = CurYaw;
+
+	// 1. Scale locomotion playback speed to match actual ice skating speed
+	const auto Action = static_cast<IceBrawlerNet::EActionState>(CurrentActionState);
+	if (Action == IceBrawlerNet::EActionState::Walk ||
+		Action == IceBrawlerNet::EActionState::Run ||
+		Action == IceBrawlerNet::EActionState::Sprint)
+	{
+		GetMesh()->SetPlayRate(FMath::Clamp(Speed2D / 420.0f, 0.72f, 1.55f));
+	}
+	else
+	{
+		GetMesh()->SetPlayRate(1.0f);
+	}
+
+	// 2. Procedural body lean, ice turn banking & wave-bob tilt
+	float TargetPitch = 0.0f;
+	float TargetRoll = 0.0f;
+	if (bEliminated && GetActorLocation().Z < 20.0f)
+	{
+		// Rocking with Antarctic waves after plunging into the sea
+		const float WaveT = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+		TargetPitch = FMath::Sin(WaveT * 4.8f) * 14.0f;
+		TargetRoll = FMath::Cos(WaveT * 3.9f) * 16.0f;
+	}
+	else if (Action == IceBrawlerNet::EActionState::Knockdown)
+	{
+		TargetPitch = 16.0f;
+	}
+	else if (Action == IceBrawlerNet::EActionState::Defend)
+	{
+		TargetPitch = 7.5f;
+	}
+	else if (Action == IceBrawlerNet::EActionState::Punch || Action == IceBrawlerNet::EActionState::Kick)
+	{
+		TargetPitch = -11.0f;
+	}
+	else
+	{
+		TargetPitch = -FMath::Clamp(ForwardSpeed / 75.0f, -6.0f, 13.0f);
+		if (GetActorLocation().Z > 105.0f || CurrentServerVel.Z < -120.0f)
+		{
+			TargetPitch += FMath::Clamp(CurrentServerVel.Z * 0.020f, -14.0f, 14.0f);
+		}
+		TargetRoll = FMath::Clamp(RightSpeed * 0.022f + YawVelDeg * 0.020f, -16.0f, 16.0f);
+	}
+
+	CurrentPivotTilt = FMath::RInterpTo(CurrentPivotTilt, FRotator(TargetPitch, 0.0f, TargetRoll), Dt, 14.0f);
+
+	// 3. Spring-damped volume-preserving squash & stretch
+	const float SpringForce = -180.0f * SquashOffsetZ - 18.0f * SquashVelZ;
+	SquashVelZ += SpringForce * Dt;
+	SquashOffsetZ = FMath::Clamp(SquashOffsetZ + SquashVelZ * Dt, -0.22f, 0.25f);
+	const float ScaleZ = FMath::Clamp(1.0f + SquashOffsetZ, 0.78f, 1.25f);
+	const float ScaleXY = 1.0f / FMath::Sqrt(ScaleZ);
+
+	if (VisualPivot != nullptr)
+	{
+		VisualPivot->SetRelativeRotation(CurrentPivotTilt);
+		VisualPivot->SetRelativeScale3D(FVector(ScaleXY, ScaleXY, ScaleZ));
+	}
+
+	// 4. Guard Aura Halo when Defending
+	if (GuardAuraMesh != nullptr)
+	{
+		const bool bShowGuard = (Action == IceBrawlerNet::EActionState::Defend) && !bEliminated;
+		GuardAuraMesh->SetVisibility(bShowGuard);
+		if (bShowGuard)
+		{
+			GuardPulseTime += Dt;
+			const float Pulse = 1.55f + 0.14f * FMath::Sin(GuardPulseTime * 11.0f);
+			GuardAuraMesh->SetRelativeScale3D(FVector(Pulse, Pulse, 0.045f));
+		}
+	}
+
+	// 5. Ice snow spray behind paws during sprint / sharp carves
+	const bool bGroundedApprox = (GetActorLocation().Z >= 84.0f && GetActorLocation().Z <= 104.0f);
+	if (!bEliminated && bGroundedApprox && Speed2D > 310.0f)
+	{
+		SnowDustAccum += Dt;
+		const bool bSkidding = FMath::Abs(RightSpeed) > 165.0f || Action == IceBrawlerNet::EActionState::Dodge;
+		const float Interval = bSkidding ? 0.065f : 0.12f;
+		if (SnowDustAccum >= Interval)
+		{
+			SnowDustAccum = 0.0f;
+			if (AIcebergArenaActor* Arena = GetArenaActor())
+			{
+				const FVector FeetPos(GetActorLocation().X, GetActorLocation().Y, 0.0f);
+				Arena->SpawnSnowPuff(FeetPos, Vel2D, bSkidding ? 0.22f : 0.14f);
+			}
+		}
+	}
+
+	// 6. Local dynamic camera FOV, boom distance breathing & impact shake
+	if (bIsLocalPlayer)
+	{
+		const float SpeedRatio = FMath::Clamp((Speed2D - 300.0f) / 560.0f, 0.0f, 1.0f);
+		if (FollowCamera != nullptr)
+		{
+			const float TargetFOV = 90.0f + SpeedRatio * 8.5f;
+			FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, Dt, 8.0f));
+		}
+		if (CameraBoom != nullptr)
+		{
+			const float AirBonus = bGroundedApprox ? 0.0f : 35.0f;
+			const float TargetArm = 540.0f + SpeedRatio * 68.0f + AirBonus;
+			CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArm, Dt, 7.0f);
+
+			CameraShakeAmp = FMath::FInterpTo(CameraShakeAmp, 0.0f, Dt, 16.0f);
+			const float ShakeT = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f) * 52.0f;
+			const FVector ShakeOffset(
+				FMath::Sin(ShakeT) * CameraShakeAmp * 0.45f,
+				FMath::Cos(ShakeT * 1.27f) * CameraShakeAmp * 0.85f,
+				FMath::Sin(ShakeT * 1.71f) * CameraShakeAmp);
+			CameraBoom->SocketOffset = FVector(0.0f, 0.0f, 114.0f) + ShakeOffset;
+		}
+	}
 }
 
 void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSnapshot& Snap, float DeltaTime)
 {
+	const int32 OldHealth = CurrentHealth;
+	const uint8 OldAction = CurrentActionState;
+
 	CurrentHealth = Snap.Health;
 	CurrentActionState = Snap.ActionState;
+	CurrentServerVel = FVector(Snap.VelX, Snap.VelY, Snap.VelZ);
 	PlayStateAnimation(CurrentActionState);
 
 	const bool bWasEliminated = bEliminated;
@@ -240,6 +445,7 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 	if (bEliminated && !bWasEliminated)
 	{
 		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		TriggerImpactFeedback(1.25f);
 	}
 	else if (!bEliminated && bWasEliminated)
 	{
@@ -252,29 +458,79 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 	TargetServerPos = FVector(Snap.PosX, Snap.PosY, Snap.PosZ);
 	TargetServerRot = FRotator(0.0f, Snap.YawDeg, 0.0f);
 
-	// Trigger ocean splash burst when the falling fighter plunges into the arctic sea
-	if (!bHasTriggeredSeaSplash && (TargetServerPos.Z <= -95.0f || (bEliminated && TargetServerPos.Z < -40.0f)))
+	// Detect physics state transitions for tactile visual feedback
+	if (bHasReceivedSnapshot && !bEliminated)
 	{
-		bHasTriggeredSeaSplash = true;
-		if (!CachedArena.IsValid() && GetWorld() != nullptr)
+		// Jump launch burst
+		if (PrevServerVel.Z <= 80.0f && CurrentServerVel.Z > 240.0f)
 		{
-			CachedArena = Cast<AIcebergArenaActor>(UGameplayStatics::GetActorOfClass(GetWorld(), AIcebergArenaActor::StaticClass()));
+			SquashVelZ = 5.4f;
+			if (AIcebergArenaActor* Arena = GetArenaActor())
+			{
+				Arena->SpawnSnowPuff(FVector(TargetServerPos.X, TargetServerPos.Y, 0.0f), CurrentServerVel, 0.24f);
+			}
 		}
-		if (CachedArena.IsValid())
+		// Ground landing squash + snow burst
+		if (PrevServerPos.Z > 95.0f && TargetServerPos.Z <= 93.5f && PrevServerVel.Z < -160.0f)
 		{
-			CachedArena->SpawnWaterSplash(FVector(TargetServerPos.X, TargetServerPos.Y, IceBrawlerNet::SEA_SURFACE_Z_CM));
+			const float FallRatio = FMath::Clamp(-PrevServerVel.Z / 700.0f, 0.4f, 1.2f);
+			SquashVelZ = -5.8f * FallRatio;
+			if (bIsLocalPlayer)
+			{
+				CameraShakeAmp = FMath::Max(CameraShakeAmp, 5.5f * FallRatio);
+			}
+			if (AIcebergArenaActor* Arena = GetArenaActor())
+			{
+				Arena->SpawnSnowPuff(FVector(TargetServerPos.X, TargetServerPos.Y, 0.0f), CurrentServerVel, 0.26f);
+			}
+		}
+		// Attack strike punch snap
+		if (CurrentActionState != OldAction &&
+			(CurrentActionState == static_cast<uint8>(IceBrawlerNet::EActionState::Punch) ||
+			 CurrentActionState == static_cast<uint8>(IceBrawlerNet::EActionState::Kick) ||
+			 CurrentActionState == static_cast<uint8>(IceBrawlerNet::EActionState::Dodge)))
+		{
+			SquashVelZ = 3.4f;
+		}
+		// Incoming damage, heavy knockback, or obstacle/rope collision bounce
+		const float SpeedShock = (CurrentServerVel - PrevServerVel).Size2D();
+		if (CurrentHealth < OldHealth || SpeedShock > 320.0f)
+		{
+			TriggerImpactFeedback(CurrentActionState == static_cast<uint8>(IceBrawlerNet::EActionState::Knockdown) ? 1.4f : 0.85f);
+		}
+		else if (SpeedShock > 210.0f && TargetServerPos.Z >= 78.0f)
+		{
+			TriggerImpactFeedback(0.45f);
+			if (AIcebergArenaActor* Arena = GetArenaActor())
+			{
+				Arena->SpawnSnowPuff(FVector(TargetServerPos.X, TargetServerPos.Y, 0.0f), CurrentServerVel, 0.20f);
+			}
 		}
 	}
 
-	if (!bHasReceivedSnapshot)
+	// Trigger ocean splash burst when the falling fighter plunges into the Antarctic sea
+	if (!bHasTriggeredSeaSplash && (TargetServerPos.Z <= -95.0f || (bEliminated && TargetServerPos.Z < -40.0f)))
+	{
+		bHasTriggeredSeaSplash = true;
+		if (AIcebergArenaActor* Arena = GetArenaActor())
+		{
+			Arena->SpawnWaterSplash(FVector(TargetServerPos.X, TargetServerPos.Y, IceBrawlerNet::SEA_SURFACE_Z_CM));
+		}
+	}
+
+	PrevServerPos = TargetServerPos;
+	PrevServerVel = CurrentServerVel;
+
+	if (!bHasReceivedSnapshot || FVector::DistSquared(GetActorLocation(), TargetServerPos) > (600.0f * 600.0f))
 	{
 		bHasReceivedSnapshot = true;
+		PrevVisualYaw = Snap.YawDeg;
 		SetActorLocationAndRotation(TargetServerPos, TargetServerRot);
 		return;
 	}
 
-	const float Alpha = FMath::Clamp(DeltaTime * 20.0f, 0.0f, 1.0f);
-	const FVector InterpPos = FMath::Lerp(GetActorLocation(), TargetServerPos, Alpha);
-	const FRotator InterpRot = FQuat::Slerp(GetActorQuat(), TargetServerRot.Quaternion(), Alpha).Rotator();
+	const float PosInterpSpeed = bIsLocalPlayer ? 42.0f : 28.0f;
+	const FVector InterpPos = FMath::VInterpTo(GetActorLocation(), TargetServerPos, DeltaTime, PosInterpSpeed);
+	const FRotator InterpRot = FMath::RInterpTo(GetActorRotation(), TargetServerRot, DeltaTime, 24.0f);
 	SetActorLocationAndRotation(InterpPos, InterpRot);
 }

@@ -150,6 +150,12 @@ public:
 	FOnRoundOrMatchEnded OnRoundOrMatchEnded;
 
 private:
+	struct FTimestampedSnapshot
+	{
+		double RecvTimeSec = 0.0;
+		IceBrawlerNet::FWorldSnapshotPayload Payload{};
+	};
+
 	struct FPimplSockets;
 	FPimplSockets* Sockets = nullptr;
 
@@ -162,6 +168,7 @@ private:
 	uint32 LastSnapshotServerTick = 0;
 	double StartTimeSec = 0.0;
 	double LastPingSentSec = 0.0;
+	double LatestSnapshotRecvTimeSec = 0.0;
 
 	EGameMatchPhase CurrentPhase = EGameMatchPhase::Matchmaking;
 	int32 CurrentRound = 1;
@@ -171,7 +178,7 @@ private:
 	TArray<FClientPlayerView> CachedPlayers;
 	IceBrawlerNet::FNetworkStats NetStats{};
 	IceBrawlerNet::FWorldSnapshotPayload LatestWorldSnapshot{};
-	IceBrawlerDSA::TCustomCircularQueue<IceBrawlerNet::FWorldSnapshotPayload, 16> SnapshotHistory;
+	IceBrawlerDSA::TCustomCircularQueue<FTimestampedSnapshot, 16> SnapshotHistory;
 	IceBrawlerDSA::TCustomDynamicArray<uint8> TcpRecvBuffer;
 
 	void PollTcp();

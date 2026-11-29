@@ -3,6 +3,7 @@
 #include "../Net/PacketSerializer.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ws2tcpip.h>
@@ -120,6 +121,94 @@ int main()
 	FServerPlayer* P0 = Net.FindPlayer(Clients[0].PlayerId);
 	assert(P0 != nullptr);
 	assert(P0->IsEliminated); // Sprinted off the iceberg into the sea!
+	assert(P0->PosZ < -120.0f); // Actually plunged into ocean surface below rim
+
+	// Verify Client 1 (72 deg, r=950) running directly toward Glacial Peak 1 (68 deg, dist=1590) is blocked by the solid glacier!
+	const float Peak1X = std::cos(68.0f * 3.14159265f / 180.0f) * 1590.0f;
+	const float Peak1Y = std::sin(68.0f * 3.14159265f / 180.0f) * 1590.0f;
+	for (int Tick = 0; Tick < 90; ++Tick)
+	{
+		FServerPlayer* P1 = Net.FindPlayer(Clients[1].PlayerId);
+		const float AimDeg = std::atan2(Peak1Y - P1->PosY, Peak1X - P1->PosX) * (180.0f / 3.14159265f);
+		FClientInputPayload In1{};
+		In1.MoveForward = 1.0f;
+		In1.ControlYawDeg = AimDeg;
+		In1.Buttons = BTN_Sprint;
+		IceBrawlerDSA::TCustomDynamicArray<uint8_t> UdpBuf;
+		FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, Clients[1].PlayerId, Clients[1].UdpSeq++, static_cast<uint32_t>(Time * 1000.0), In1, UdpBuf);
+		sendto(Clients[1].Udp, reinterpret_cast<const char*>(UdpBuf.RawData()), static_cast<int>(UdpBuf.Size()), 0,
+			reinterpret_cast<sockaddr*>(&Clients[1].ServerUdp), sizeof(Clients[1].ServerUdp));
+		Time += 1.0 / 60.0;
+		Net.PollNetwork(Time);
+		Sim.Tick(1.0f / 60.0f, Time);
+	}
+	FServerPlayer* P1 = Net.FindPlayer(Clients[1].PlayerId);
+	assert(P1 != nullptr && !P1->IsEliminated);
+
+	// Verify Client 2 (144 deg) running directly toward midpoint of Rope Arc 1 (149 deg, r=1335) is blocked by taut ropes
+	const float RopeMidX = std::cos(149.0f * 3.14159265f / 180.0f) * 1335.0f;
+	const float RopeMidY = std::sin(149.0f * 3.14159265f / 180.0f) * 1335.0f;
+	for (int Tick = 0; Tick < 90; ++Tick)
+	{
+		FServerPlayer* P2 = Net.FindPlayer(Clients[2].PlayerId);
+		const float AimDeg = std::atan2(RopeMidY - P2->PosY, RopeMidX - P2->PosX) * (180.0f / 3.14159265f);
+		FClientInputPayload In2{};
+		In2.MoveForward = 1.0f;
+		In2.ControlYawDeg = AimDeg;
+		In2.Buttons = BTN_Sprint;
+		IceBrawlerDSA::TCustomDynamicArray<uint8_t> UdpBuf;
+		FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, Clients[2].PlayerId, Clients[2].UdpSeq++, static_cast<uint32_t>(Time * 1000.0), In2, UdpBuf);
+		sendto(Clients[2].Udp, reinterpret_cast<const char*>(UdpBuf.RawData()), static_cast<int>(UdpBuf.Size()), 0,
+			reinterpret_cast<sockaddr*>(&Clients[2].ServerUdp), sizeof(Clients[2].ServerUdp));
+		Time += 1.0 / 60.0;
+		Net.PollNetwork(Time);
+		Sim.Tick(1.0f / 60.0f, Time);
+	}
+	FServerPlayer* P2 = Net.FindPlayer(Clients[2].PlayerId);
+	assert(P2 != nullptr && !P2->IsEliminated);
+
+	// Verify Client 4 (288 deg open rim) cannot teleport back onto deck after stepping off + steering inward below Z=60
+	const float EdgeAngleRad = (2.0f * 3.14159265f * static_cast<float>(Net.FindPlayer(Clients[4].PlayerId)->SpawnIndex)) / 5.0f;
+	const float EdgeYawDeg = EdgeAngleRad * (180.0f / 3.14159265f);
+	for (int Tick = 0; Tick < 90; ++Tick)
+	{
+		FClientInputPayload OutIn{};
+		OutIn.MoveForward = 1.0f;
+		OutIn.ControlYawDeg = EdgeYawDeg;
+		OutIn.Buttons = BTN_Sprint;
+		IceBrawlerDSA::TCustomDynamicArray<uint8_t> UdpBuf;
+		FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, Clients[4].PlayerId, Clients[4].UdpSeq++, static_cast<uint32_t>(Time * 1000.0), OutIn, UdpBuf);
+		sendto(Clients[4].Udp, reinterpret_cast<const char*>(UdpBuf.RawData()), static_cast<int>(UdpBuf.Size()), 0,
+			reinterpret_cast<sockaddr*>(&Clients[4].ServerUdp), sizeof(Clients[4].ServerUdp));
+		Time += 1.0 / 60.0;
+		Net.PollNetwork(Time);
+		Sim.Tick(1.0f / 60.0f, Time);
+		FServerPlayer* P4 = Net.FindPlayer(Clients[4].PlayerId);
+		if (P4 != nullptr && P4->PosZ < 60.0f)
+		{
+			for (int InTick = 0; InTick < 15; ++InTick)
+			{
+				FClientInputPayload RevIn{};
+				RevIn.MoveForward = -1.0f;
+				RevIn.ControlYawDeg = EdgeYawDeg;
+				IceBrawlerDSA::TCustomDynamicArray<uint8_t> RevBuf;
+				FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, Clients[4].PlayerId, Clients[4].UdpSeq++, static_cast<uint32_t>(Time * 1000.0), RevIn, RevBuf);
+				sendto(Clients[4].Udp, reinterpret_cast<const char*>(RevBuf.RawData()), static_cast<int>(RevBuf.Size()), 0,
+					reinterpret_cast<sockaddr*>(&Clients[4].ServerUdp), sizeof(Clients[4].ServerUdp));
+				Time += 1.0 / 60.0;
+				Net.PollNetwork(Time);
+				Sim.Tick(1.0f / 60.0f, Time);
+				assert(P4->PosZ < 85.0f);
+			}
+			break;
+		}
+	}
+
+	// Verify animal physics profiles differ meaningfully in mass and speed
+	assert(FServerPhysicsConfig::GetProfileForAnimal(EAnimalType::GrizzlyBear).Mass >
+		FServerPhysicsConfig::GetProfileForAnimal(EAnimalType::ArcticFox).Mass);
+	assert(FServerPhysicsConfig::GetProfileForAnimal(EAnimalType::ArcticFox).SpeedScale >
+		FServerPhysicsConfig::GetProfileForAnimal(EAnimalType::GrizzlyBear).SpeedScale);
 
 	for (int i = 0; i < 5; ++i)
 	{
