@@ -49,6 +49,7 @@ def import_seascape_textures():
         ("T_ArcticSnow_Diffuse", False, True),
         ("T_ArcticSnow_Normal", True, False),
         ("T_ArcticCloud_Noise", False, False),
+        ("T_Ocean_Caustics", False, False),
     ]
     loaded = {}
     for name, is_normal, is_srgb in tex_specs:
@@ -125,23 +126,34 @@ def ensure_arena_materials():
 
 
 def build_glacier_materials(textures):
-    """Build textured dual-scale PBR glacier materials (M_Glacier_Snow, M_Glacier_Ice, M_Glacier_Cliff)."""
+    """Build textured dual-scale PBR snow, ice, and cliff materials for both bergs and arena."""
     if not eal.does_directory_exist(MAT_DIR):
         eal.make_directory(MAT_DIR)
 
-    berg_paths = [
+    mesh_paths = [
+        f"{ARENA_DIR}/SM_IcebergArena",
         f"{ARENA_DIR}/SM_AntarcticBerg_Spire",
         f"{ARENA_DIR}/SM_AntarcticBerg_Tabular",
         f"{ARENA_DIR}/SM_AntarcticBerg_Ridge",
         f"{ARENA_DIR}/SM_IceFloe",
     ]
-    glacier_names = ("M_Glacier_Snow", "M_Glacier_Ice", "M_Glacier_Cliff")
-    for bpath in berg_paths:
+    glacier_names = (
+        "M_Glacier_Snow",
+        "M_Glacier_Ice",
+        "M_Glacier_Cliff",
+        "M_Arena_Snow",
+        "M_Arena_IceRing",
+        "M_Arena_IceCliff",
+    )
+    for bpath in mesh_paths:
         if eal.does_asset_exist(bpath):
             bm = eal.load_asset(bpath)
             if bm:
                 for i in range(len(bm.static_materials)):
-                    bm.set_material(i, None)
+                    slot_mat = bm.static_materials[i].material_interface
+                    slot_name = str(bm.static_materials[i].material_slot_name)
+                    if slot_mat is None or any(g in slot_name for g in ("Glacier", "Snow", "IceRing", "IceCliff")):
+                        bm.set_material(i, None)
                 eal.save_asset(bpath)
 
     for gname in glacier_names:
@@ -256,9 +268,12 @@ def build_glacier_materials(textures):
     tex_snow_n = textures.get("T_ArcticSnow_Normal")
 
     return {
-        "M_Glacier_Snow": make_glacier_shader("M_Glacier_Snow", tex_snow_d, tex_snow_n, (0.99, 0.995, 1.00), 0.58, 0.76, 0.48, (0.015, 0.035, 0.055), 0.42, 1.0, 2.7),
-        "M_Glacier_Ice":  make_glacier_shader("M_Glacier_Ice", tex_ice_d, tex_ice_n, (0.96, 0.99, 1.00), 0.16, 0.40, 0.84, (0.075, 0.260, 0.360), 0.52, 0.85, 2.45),
-        "M_Glacier_Cliff": make_glacier_shader("M_Glacier_Cliff", tex_ice_d, tex_ice_n, (0.64, 0.88, 0.98), 0.10, 0.26, 0.88, (0.045, 0.210, 0.310), 0.55, 0.90, 2.50),
+        "M_Glacier_Snow":  make_glacier_shader("M_Glacier_Snow",  tex_snow_d, tex_snow_n, (0.99, 0.995, 1.00), 0.58, 0.76, 0.48, (0.015, 0.035, 0.055), 0.42, 1.0, 2.7),
+        "M_Glacier_Ice":   make_glacier_shader("M_Glacier_Ice",   tex_ice_d,  tex_ice_n,  (0.92, 0.985, 1.00), 0.14, 0.36, 0.86, (0.075, 0.260, 0.360), 0.52, 0.85, 2.45),
+        "M_Glacier_Cliff": make_glacier_shader("M_Glacier_Cliff", tex_ice_d,  tex_ice_n,  (0.62, 0.880, 0.99), 0.10, 0.26, 0.88, (0.050, 0.220, 0.320), 0.55, 0.90, 2.50),
+        "M_Arena_Snow":     make_glacier_shader("M_Arena_Snow",     tex_snow_d, tex_snow_n, (0.98, 0.995, 1.00), 0.62, 0.80, 0.32, (0.015, 0.038, 0.055), 0.35, 0.75, 2.40),
+        "M_Arena_IceRing":  make_glacier_shader("M_Arena_IceRing",  tex_ice_d,  tex_ice_n,  (0.68, 0.920, 1.00), 0.10, 0.26, 0.88, (0.060, 0.250, 0.350), 0.45, 0.75, 2.30),
+        "M_Arena_IceCliff": make_glacier_shader("M_Arena_IceCliff", tex_ice_d,  tex_ice_n,  (0.46, 0.840, 0.98), 0.12, 0.28, 0.86, (0.045, 0.220, 0.320), 0.55, 0.85, 2.40),
     }
 
 
@@ -572,7 +587,7 @@ def build_arctic_ocean_material(ocean_textures):
     zero_xy = c2(0.0, 0.0, -2000, -180)
     arena_dist = bin_op(unreal.MaterialExpressionDistance, rel_xy, zero_xy, -1780, -140)
     cliff_mask = smoothstep(1180.0, 1440.0, arena_dist, -1620, -240)
-    open_ocean_boost = lerp(c1(0.40, -1620, -160), c1(1.0, -1620, -100), smoothstep(1450.0, 2300.0, arena_dist, -1780, -220), -1480, -180)
+    open_ocean_boost = lerp(c1(0.62, -1620, -160), c1(1.0, -1620, -100), smoothstep(1440.0, 2050.0, arena_dist, -1780, -220), -1480, -180)
     near_z_fade = mul(cliff_mask, open_ocean_boost, -1340, -210)
     near_h_fade = smoothstep(1420.0, 2100.0, arena_dist, -1520, -100)
     far_fade = oneminus(smoothstep(18500.0, 32500.0, arena_dist, -1520, 0), -1340, 0)
@@ -664,6 +679,7 @@ def build_arctic_ocean_material(ocean_textures):
     tex_na = ocean_textures.get("T_ArcticOcean_NormalA")
     tex_nb = ocean_textures.get("T_ArcticOcean_NormalB")
     tex_fm = ocean_textures.get("T_ArcticOcean_FoamMask")
+    tex_caus = ocean_textures.get("T_Ocean_Caustics")
 
     def sample_tex(tex_obj, is_normal, param_name, uv_expr, sx, sy):
         if param_name:
@@ -677,30 +693,33 @@ def build_arctic_ocean_material(ocean_textures):
             "sampler_type",
             unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL if is_normal else unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
         )
-        # Input 0 is UVs ("Coordinates" shortened to "UVs" in UE5 graph); empty string always binds input 0
         connect_expr(uv_expr, "", ts, "")
         return ts
 
-    uv_na1 = make_rotated_uv(2600.0, 18.0, 0.032, 0.020, -1700, -560)
-    uv_na2 = make_rotated_uv(1380.0, -52.0, -0.042, 0.035, -1700, -420)
-    uv_nb1 = make_rotated_uv(560.0, 37.0, 0.075, -0.056, -1700, -280)
+    uv_na1 = make_rotated_uv(2400.0, 18.0, 0.030, 0.018, -1700, -560)
+    uv_na2 = make_rotated_uv(1150.0, -52.0, -0.040, 0.032, -1700, -420)
+    uv_nb1 = make_rotated_uv(440.0, 37.0, 0.068, -0.052, -1700, -280)
     uv_fm1 = make_rotated_uv(3100.0, 11.0, 0.016, 0.012, -1700, -860)
     uv_fm2 = make_rotated_uv(840.0, -41.0, -0.032, 0.026, -1700, -720)
+    uv_c1 = make_rotated_uv(420.0, 14.0, 0.022, 0.015, -1700, -1140)
+    uv_c2 = make_rotated_uv(660.0, -37.0, -0.017, 0.019, -1700, -1000)
 
     samp_na1 = sample_tex(tex_na, True, "OceanNormalA", uv_na1, -1040, -560)
     samp_na2 = sample_tex(tex_na, True, "", uv_na2, -1040, -420)
     samp_nb1 = sample_tex(tex_nb, True, "OceanNormalB", uv_nb1, -1040, -280)
     samp_fm1 = sample_tex(tex_fm, False, "", uv_fm1, -1040, -860)
     samp_fm2 = sample_tex(tex_fm, False, "FoamMask", uv_fm2, -1040, -720)
+    samp_c1 = sample_tex(tex_caus or tex_fm, False, "OceanCausticsA", uv_c1, -1040, -1140)
+    samp_c2 = sample_tex(tex_caus or tex_fm, False, "", uv_c2, -1040, -1000)
 
-    # Combine balanced swell slope + softer silky capillary chop so water stays clear & reflects cleanly
+    # Combine real rolling Gerstner swell slope + lively 3-layer liquid surface ripples
     chop_fade = oneminus(smoothstep(9500.0, 26000.0, arena_dist, -600, -140), -420, -140)
-    swell_xy = mul(mul(sum_slope_xy, far_fade, 460, 740), c2(0.92, 0.92, 460, 820), 620, 740)
+    swell_xy = mul(mul(sum_slope_xy, far_fade, 460, 740), c2(1.25, 1.25, 460, 820), 620, 740)
     raw_chop_xy = add(
         mul(mask_rg(samp_na1, -820, -560), c2(0.24, 0.24, -820, -490), -640, -540),
         add(
             mul(mask_rg(samp_na2, -820, -420), c2(0.18, 0.18, -820, -350), -640, -400),
-            mul(mask_rg(samp_nb1, -820, -280), c2(0.12, 0.12, -820, -210), -640, -260),
+            mul(mask_rg(samp_nb1, -820, -280), c2(0.11, 0.11, -820, -210), -640, -260),
             -440, -340,
         ),
         -260, -420,
@@ -712,72 +731,83 @@ def build_arctic_ocean_material(ocean_textures):
     connect_prop(final_norm, "", unreal.MaterialProperty.MP_NORMAL)
 
     # -------------------------------------------------------------------------
-    # 3. Clear Luminous Icy-White Polar Water + Glacial Clarity + Clean Sky/Cloud Fresnel
+    # 3. Photorealistic Physically-Based Ocean Palette (Linear-Space, ZERO Neon Emissive Wash)
     # -------------------------------------------------------------------------
-    col_abyss = c3(0.025, 0.145, 0.230, 420, -760)
-    col_mid = c3(0.095, 0.345, 0.455, 420, -680)
-    col_sss = c3(0.420, 0.780, 0.870, 420, -600)
-    col_foam = c3(0.960, 0.985, 1.000, 420, -440)
+    col_trough = c3(0.005, 0.088, 0.145, 420, -760)
+    col_mid = c3(0.015, 0.245, 0.340, 420, -680)
+    col_crest = c3(0.045, 0.420, 0.485, 420, -600)
+    col_deep = c3(0.004, 0.068, 0.205, 420, -520)
+    col_foam = c3(0.880, 0.940, 0.980, 420, -440)
 
-    mid_alpha = smoothstep(0.12, 0.68, crest_factor, 560, -640)
-    water_depth = lerp(col_abyss, col_mid, mid_alpha, 720, -700)
+    # Rich trough-to-crest absorption depth + subtle translucent rim near iceberg cliff
+    far_band = smoothstep(5000.0, 19500.0, arena_dist, 420, -840)
+    wave_body = lerp(col_trough, col_mid, smoothstep(0.18, 0.72, crest_factor, 560, -720), 700, -740)
+    crest_sss_alpha = clamp01(add(
+        mul(power(smoothstep(0.42, 0.92, crest_factor, 560, -640), 1.5, 680, -640), c1(0.75, 680, -580), 800, -640),
+        mul(oneminus(smoothstep(1380.0, 2600.0, arena_dist, 560, -820), 700, -820), c1(0.42, 700, -880), 820, -840),
+        920, -740), 1040, -740)
+    near_water = lerp(wave_body, col_crest, crest_sss_alpha, 1140, -720)
+    water_body = lerp(near_water, col_deep, far_band, 1280, -700)
 
-    # Clear pale icy-aquamarine subsurface clarity across crests and shallow arena shelf
-    sss_crest = mul(power(clamp01(mul(sub(crest_factor, c1(0.36), 480, -380), c1(1.65), 620, -380), 760, -380), 1.25, 900, -380), c1(0.90), 1040, -380)
-    rim_shelf = mul(oneminus(smoothstep(1380.0, 2150.0, arena_dist, 760, -280), 920, -280), c1(0.75), 1040, -280)
-    sss_alpha = clamp01(add(sss_crest, rim_shelf, 1180, -320), 1320, -320)
-    water_sss = lerp(water_depth, col_sss, sss_alpha, 1320, -640)
+    # Whisper-subtle natural underwater sunlight refraction inside BaseColor only (no glowing grid!)
+    ca_r = mask_ch(samp_c1, "r", -820, -1140)
+    ca_g = mask_ch(samp_c2, "g", -820, -1040)
+    ca_raw = mul(ca_r, ca_g, -540, -1080)
+    caustic_web = power(clamp01(mul(ca_raw, c1(1.35, -360, -1080), -200, -1080), 60, -1080), 1.6, 220, -1080)
 
-    # Organic lacy foam mask (Foam1 macro G + Foam2 fine R)
+    fres_clear = mel.create_material_expression(mat, unreal.MaterialExpressionFresnel, 1180, -400)
+    fres_clear.set_editor_property("exponent", 4.2)
+    downward_clarity = mul(oneminus(fres_clear, 1340, -400), oneminus(smoothstep(1800.0, 5200.0, arena_dist, 1180, -320), 1340, -320), 1500, -360)
+    caustic_subtle = clamp01(mul(caustic_web, mul(downward_clarity, c1(0.14, 1500, -440), 1660, -440), 1800, -520), 1900, -520)
+    water_lit = lerp(water_body, c3(0.085, 0.540, 0.590, 1640, -640), caustic_subtle, 1940, -680)
+
+    # Organic lacy seafoam at steep wave peaks and natural shoreline lapping against the iceberg cliff
     fm1_g = mask_ch(samp_fm1, "g", -820, -860)
     fm2_r = mask_ch(samp_fm2, "r", -820, -720)
-    lacy_foam = clamp01(mul(fm2_r, add(c1(0.42), mul(fm1_g, c1(0.74), -560, -860), -420, -840), -260, -780), -100, -780)
+    lacy_foam = clamp01(mul(fm2_r, add(c1(0.36), mul(fm1_g, c1(0.68), -560, -860), -420, -840), -260, -780), -100, -780)
+    crest_wc = mul(mul(smoothstep(0.62, 0.90, crest_factor, 120, -860), power(smoothstep(0.28, 0.78, lacy_foam, 120, -760), 1.35, 220, -760), 340, -820), c1(0.72), 480, -820)
 
-    crest_wc = mul(mul(smoothstep(0.54, 0.86, crest_factor, 120, -860), power(smoothstep(0.22, 0.74, lacy_foam, 120, -760), 1.25, 220, -760), 340, -820), c1(0.88), 480, -820)
-
-    # Turbulent shoreline surf wrapping the arena cliff rim
     shore_warp = add(
-        mul(sub(fm1_g, c1(0.5), -260, -960), c1(240.0), -100, -960),
-        mul(sub(crest_factor, c1(0.45), -260, -1040), c1(140.0), -100, -1040),
+        mul(sub(fm1_g, c1(0.5), -260, -960), c1(190.0), -100, -960),
+        mul(sub(crest_factor, c1(0.45), -260, -1040), c1(110.0), -100, -1040),
         60, -1000,
     )
     shore_dist = add(arena_dist, shore_warp, 220, -1000)
     shore_band = mul(
-        oneminus(smoothstep(1375.0, 1730.0, shore_dist, 380, -1020), 540, -1020),
-        smoothstep(1120.0, 1360.0, arena_dist, 380, -920),
+        oneminus(smoothstep(1370.0, 1590.0, shore_dist, 380, -1020), 540, -1020),
+        smoothstep(1150.0, 1360.0, arena_dist, 380, -920),
         700, -970,
     )
-    shore_foam = clamp01(mul(shore_band, add(c1(0.48), mul(fm2_r, c1(0.72), 540, -880), 700, -880), 880, -930), 1040, -930)
-
+    shore_foam = clamp01(mul(shore_band, add(c1(0.38), mul(fm2_r, c1(0.70), 540, -880), 700, -880), 880, -930), 1040, -930)
     total_foam = clamp01(vmax(crest_wc, shore_foam, 1220, -880), 1380, -880)
-    final_color = lerp(water_sss, col_foam, total_foam, 1760, -720)
+    final_color = lerp(water_lit, col_foam, total_foam, 2060, -720)
 
-    # Clear glassy water roughness (0.012 in calm mirror patches -> 0.036 in ripples -> 0.78 on seafoam)
-    chop_var = clamp01(mul(abs_node(mask_ch(chop_xy, "r", 1360, -800), 1480, -800), c1(3.2), 1600, -800), 1700, -800)
-    water_rough = lerp(c1(0.012, 1580, -940), c1(0.036, 1580, -880), chop_var, 1700, -900)
+    # Dynamic physical ocean roughness (0.016 mirror troughs -> 0.052 wind ripples -> 0.78 seafoam)
+    chop_var = clamp01(mul(abs_node(mask_ch(chop_xy, "r", 1360, -800), 1480, -800), c1(2.8), 1600, -800), 1700, -800)
+    water_rough = lerp(c1(0.016, 1580, -940), c1(0.052, 1580, -880), chop_var, 1700, -900)
     final_rough = lerp(water_rough, c1(0.78, 1580, -760), total_foam, 1860, -840)
 
     connect_prop(final_color, "", unreal.MaterialProperty.MP_BASE_COLOR)
     connect_prop(final_rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
-    connect_prop(c1(0.96, 1860, -560), "", unreal.MaterialProperty.MP_SPECULAR)
+    connect_prop(c1(0.88, 1860, -560), "", unreal.MaterialProperty.MP_SPECULAR)
 
-    # Bright pale icy-white & sky Fresnel reflection sheen + Sun Glints aligned with Polar Sun (-0.510, 0.653, 0.559)
+    # Restrained grazing-angle sky reflection + razor-sharp sunlit water diamonds + tiny crest translucency
     refl = mel.create_material_expression(mat, unreal.MaterialExpressionReflectionVectorWS, 1100, -480)
     refl_z = clamp01(mask_ch(refl, "b", 1260, -480), 1380, -480)
     horiz_glow = power(oneminus(refl_z, 1500, -480), 2.8, 1620, -480)
-    sky_grad = lerp(c3(0.240, 0.500, 0.740, 1500, -600), c3(0.860, 0.940, 0.990, 1500, -540), horiz_glow, 1760, -520)
+    sky_grad = lerp(c3(0.140, 0.360, 0.620, 1500, -600), c3(0.520, 0.720, 0.880, 1500, -540), horiz_glow, 1760, -520)
     fres = mel.create_material_expression(mat, unreal.MaterialExpressionFresnel, 1500, -400)
-    fres.set_editor_property("exponent", 4.2)
-    sky_sheen = mul(sky_grad, mul(fres, c1(0.32, 1640, -340), 1760, -380), 1900, -460)
+    fres.set_editor_property("exponent", 5.4)
+    sky_sheen = mul(sky_grad, mul(fres, c1(0.15, 1640, -340), 1760, -380), 1900, -460)
 
     sun_dir = c3(-0.510, 0.653, 0.559, 1260, -320)
     sun_dot = clamp01(dot(refl, sun_dir, 1420, -320), 1560, -320)
-    sun_core = mul(power(sun_dot, 320.0, 1700, -320), c1(2.40, 1700, -260), 1840, -300)
-    sun_halo = mul(power(sun_dot, 30.0, 1700, -200), c1(0.09, 1700, -140), 1840, -180)
-    sun_glint = mul(c3(1.0, 0.96, 0.90, 1840, -80), add(sun_core, sun_halo, 1980, -240), 2100, -200)
+    sun_core = mul(power(sun_dot, 720.0, 1700, -320), c1(2.40, 1700, -260), 1840, -300)
+    sun_glint = mul(c3(1.0, 0.97, 0.90, 1840, -80), sun_core, 2100, -200)
 
+    crest_trans = mul(c3(0.010, 0.110, 0.135, 1900, -140), power(crest_factor, 2.2, 1900, -80), 2160, -100)
     non_foam = oneminus(total_foam, 1900, -680)
-    refl_emissive = mul(add(sky_sheen, sun_glint, 2240, -360), non_foam, 2380, -400)
+    refl_emissive = mul(add(add(sky_sheen, sun_glint, 2240, -360), crest_trans, 2320, -280), non_foam, 2440, -340)
     connect_prop(refl_emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
     mel.recompile_material(mat)

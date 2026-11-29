@@ -348,19 +348,19 @@ void AIcebergArenaActor::SetupArcticAtmosphereAndSky()
 		}
 	}
 
-	// 4. Clean Distant Arctic Mist (crystal clear foreground & mid glaciers, bright polar horizon fade)
+	// 4. Clean Crystal Horizon Air (vivid azure sky + turquoise ocean clarity, subtle far horizon softness only)
 	for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
 	{
 		if (AExponentialHeightFog* Fog = *It)
 		{
 			if (UExponentialHeightFogComponent* FogComp = Fog->FindComponentByClass<UExponentialHeightFogComponent>())
 			{
-				FogComp->SetFogDensity(0.0014f);
-				FogComp->SetStartDistance(6000.0f);
-				FogComp->SetFogHeightFalloff(0.18f);
-				FogComp->SetFogMaxOpacity(0.38f);
-				FogComp->SetFogInscatteringColor(FLinearColor(0.72f, 0.86f, 1.0f));
-				FogComp->SetDirectionalInscatteringColor(FLinearColor(1.0f, 0.98f, 0.94f));
+				FogComp->SetFogDensity(0.00055f);
+				FogComp->SetStartDistance(9500.0f);
+				FogComp->SetFogHeightFalloff(0.22f);
+				FogComp->SetFogMaxOpacity(0.18f);
+				FogComp->SetFogInscatteringColor(FLinearColor(0.46f, 0.78f, 1.0f));
+				FogComp->SetDirectionalInscatteringColor(FLinearColor(1.0f, 0.99f, 0.96f));
 			}
 		}
 	}
