@@ -11,7 +11,6 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SSpacer.h"
-#include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/SOverlay.h"
@@ -87,6 +86,12 @@ public:
 						[
 							BuildResultsFallbackPanel()
 						]
+						+ SOverlay::Slot()
+						.HAlign(HAlign_Fill)
+						.VAlign(VAlign_Fill)
+						[
+							BuildPlayingOverlays()
+						]
 					]
 					+ SVerticalBox::Slot()
 					.AutoHeight()
@@ -98,7 +103,117 @@ public:
 		];
 	}
 
+	void NotifyRoundStarted(int32 RoundNumber)
+	{
+		CombatFeed.Reset();
+		BannerTitle = FString::Printf(TEXT("ROUND %d   —   FIGHT!"), RoundNumber);
+		BannerSubtitle = TEXT("Knock rivals off the shrinking ice shelf. Snap safety ropes to break through!");
+		bBannerCrimson = false;
+		BannerExpireSec = FPlatformTime::Seconds() + 2.8;
+	}
+
+	void NotifyCombatEvent(int32 AttackerId, int32 VictimId, uint8 EventKind, int32 Damage)
+	{
+		const double NowSec = FPlatformTime::Seconds();
+		FString Msg;
+		FLinearColor Accent = IceBrawlerUI::Palette::GlacierCyan;
+
+		if (EventKind == 7) // RopeBroken
+		{
+			Msg = FString::Printf(TEXT("%s snapped safety rope #%d!"), *GetPlayerDisplayName(AttackerId), VictimId + 1);
+			Accent = IceBrawlerUI::Palette::GoldAccent;
+		}
+		else if (EventKind == 4) // Knockdown
+		{
+			Msg = FString::Printf(TEXT("%s knocked down %s!"), *GetPlayerDisplayName(AttackerId), *GetPlayerDisplayName(VictimId));
+			Accent = IceBrawlerUI::Palette::GoldAccent;
+		}
+		else if (EventKind == 6) // DefendBlock / Parry
+		{
+			Msg = FString::Printf(TEXT("%s blocked %s's strike"), *GetPlayerDisplayName(VictimId), *GetPlayerDisplayName(AttackerId));
+			Accent = IceBrawlerUI::Palette::GlacierCyan;
+		}
+		else if (EventKind == 5) // Elimination
+		{
+			Msg = FString::Printf(TEXT("%s knocked out %s!"),
+				AttackerId > 0 ? *GetPlayerDisplayName(AttackerId) : TEXT("The sea"),
+				*GetPlayerDisplayName(VictimId));
+			Accent = IceBrawlerUI::Palette::AlertCrimsonText;
+		}
+		else if (EventKind == 8 && Net != nullptr && AttackerId == Net->GetLocalPlayerId())
+		{
+			Msg = TEXT("Deflected off arena barrier!");
+			Accent = IceBrawlerUI::Palette::IceMuted;
+		}
+		else
+		{
+			return;
+		}
+
+		PushCombatFeed(Msg, Accent, NowSec + 4.2);
+	}
+
+	void NotifyPlayerEliminated(int32 PlayerId)
+	{
+		const FString Name = GetPlayerDisplayName(PlayerId);
+		BannerTitle = FString::Printf(TEXT("%s RINGED OUT!"), *Name.ToUpper());
+		BannerSubtitle = TEXT("Plunged into the Arctic sea");
+		bBannerCrimson = true;
+		BannerExpireSec = FPlatformTime::Seconds() + 2.4;
+	}
+
 private:
+	struct FCombatFeedEntry
+	{
+		FString Message;
+		FLinearColor Accent = IceBrawlerUI::Palette::GlacierCyan;
+		double ExpireTimeSec = 0.0;
+	};
+
+	void PushCombatFeed(const FString& Msg, const FLinearColor& Accent, double ExpireSec)
+	{
+		const double NowSec = FPlatformTime::Seconds();
+		CombatFeed.RemoveAll([NowSec](const FCombatFeedEntry& E) { return E.ExpireTimeSec <= NowSec; });
+		if (CombatFeed.Num() >= 3)
+		{
+			CombatFeed.RemoveAt(0);
+		}
+		CombatFeed.Add({ Msg, Accent, ExpireSec });
+	}
+
+	FString GetPlayerDisplayName(int32 PlayerId) const
+	{
+		if (Net != nullptr)
+		{
+			for (const FClientPlayerView& P : Net->GetCachedPlayers())
+			{
+				if (P.PlayerId == PlayerId)
+				{
+					return P.PlayerName;
+				}
+			}
+		}
+		return FString::Printf(TEXT("Fighter #%d"), PlayerId);
+	}
+
+	const FCombatFeedEntry* GetActiveFeedEntry(int32 SlotFromNewest) const
+	{
+		const double NowSec = FPlatformTime::Seconds();
+		int32 Found = 0;
+		for (int32 i = CombatFeed.Num() - 1; i >= 0; --i)
+		{
+			if (CombatFeed[i].ExpireTimeSec > NowSec)
+			{
+				if (Found == SlotFromNewest)
+				{
+					return &CombatFeed[i];
+				}
+				++Found;
+			}
+		}
+		return nullptr;
+	}
+
 	bool IsInMainMenu() const
 	{
 		return Net == nullptr || !Net->IsConnected();
@@ -231,10 +346,10 @@ private:
 							if (Net->GetCurrentPhase() == EGameMatchPhase::Playing)
 							{
 								return FText::FromString(FString::Printf(
-									TEXT("ROUND %d / 3   •   TIME %.0fs   •   ALIVE %d"),
+									TEXT("ROUND %d / 3   •   ALIVE %d / %d"),
 									Net->GetCurrentRound(),
-									FMath::Max(0.0f, Net->GetRemainingTimeSec()),
-									Net->GetActivePlayerCount()));
+									Net->GetActivePlayerCount(),
+									FMath::Max(1, Net->GetCachedPlayers().Num())));
 							}
 							if (Net->GetCurrentPhase() == EGameMatchPhase::Lobby)
 							{
@@ -255,8 +370,32 @@ private:
 			]
 			+ SHorizontalBox::Slot()
 			.FillWidth(1.0f)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
 			[
-				SNew(SSpacer)
+				SNew(SBorder)
+				.Visibility_Lambda([this]()
+				{
+					return IsPhase(EGameMatchPhase::Playing) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+				})
+				.BorderImage(Theme.TopPillBrush.Get())
+				.Padding(FMargin(22.0f, 7.0f))
+				[
+					SNew(STextBlock)
+					.Font(IceBrawlerUI::MakeFont("Black", 15.0f, 50))
+					.Text_Lambda([this]() -> FText
+					{
+						const float Rem = Net ? FMath::Max(0.0f, Net->GetRemainingTimeSec()) : 0.0f;
+						return FText::FromString(FString::Printf(TEXT("%.0fs"), Rem));
+					})
+					.ColorAndOpacity_Lambda([this]() -> FSlateColor
+					{
+						const float Rem = Net ? Net->GetRemainingTimeSec() : 180.0f;
+						if (Rem <= 10.0f) return IceBrawlerUI::Palette::AlertCrimsonText;
+						if (Rem <= 30.0f) return IceBrawlerUI::Palette::GoldAccent;
+						return IceBrawlerUI::Palette::FrostWhite;
+					})
+				]
 			]
 			+ SHorizontalBox::Slot()
 			.AutoWidth()
@@ -1425,52 +1564,457 @@ private:
 	}
 
 	// =========================================================================
-	// AREA 3 PLACEHOLDER (Playing HUD — Next Up After Area 2 Review)
+	// AREA 3: LUXURY IN-GAME COMBAT HUD (HitTestInvisible — Never Blocks Combat Input)
 	// =========================================================================
-	TSharedRef<SWidget> BuildGameplayBottomHUD()
+	TSharedRef<SWidget> BuildPlayingOverlays()
 	{
-		return SNew(SBorder)
+		// Top-left live combat event feed (3 slots, auto-expiring)
+		TSharedRef<SVerticalBox> FeedBox = SNew(SVerticalBox);
+		for (int32 SlotIdx = 0; SlotIdx < 3; ++SlotIdx)
+		{
+			FeedBox->AddSlot()
+				.AutoHeight()
+				.Padding(0.0f, SlotIdx == 0 ? 0.0f : 5.0f, 0.0f, 0.0f)
+				[
+					SNew(SBorder)
+					.Visibility_Lambda([this, SlotIdx]()
+					{
+						return (GetActiveFeedEntry(SlotIdx) != nullptr) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+					})
+					.BorderImage(Theme.TopPillBrush.Get())
+					.Padding(FMargin(12.0f, 6.0f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+						[
+							SNew(SBox).WidthOverride(3.0f).HeightOverride(12.0f)
+							[
+								SNew(SBorder)
+								.BorderImage(Theme.WhiteRounded6Brush.Get())
+								.BorderBackgroundColor_Lambda([this, SlotIdx]() -> FLinearColor
+								{
+									if (const FCombatFeedEntry* E = GetActiveFeedEntry(SlotIdx))
+									{
+										return E->Accent;
+									}
+									return IceBrawlerUI::Palette::GlacierCyan;
+								})
+								.Padding(0.0f)
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Font(IceBrawlerUI::MakeFont("Bold", 9.5f, 30))
+							.Text_Lambda([this, SlotIdx]() -> FText
+							{
+								if (const FCombatFeedEntry* E = GetActiveFeedEntry(SlotIdx))
+								{
+									return FText::FromString(E->Message);
+								}
+								return FText::GetEmpty();
+							})
+							.ColorAndOpacity(IceBrawlerUI::Palette::FrostWhite)
+						]
+					]
+				];
+		}
+
+		// Top-right compact player standings strip (shows all fighters, mini HP bar, & OUT status)
+		TSharedRef<SVerticalBox> StandingsStrip = SNew(SVerticalBox);
+		for (int32 i = 0; i < 5; ++i)
+		{
+			StandingsStrip->AddSlot()
+				.AutoHeight()
+				.Padding(0.0f, i == 0 ? 0.0f : 5.0f, 0.0f, 0.0f)
+				[
+					SNew(SBorder)
+					.Visibility_Lambda([this, i]()
+					{
+						return (Net != nullptr && i < Net->GetCachedPlayers().Num()) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+					})
+					.BorderImage(Theme.WhiteRounded10Brush.Get())
+					.BorderBackgroundColor_Lambda([this, i]() -> FLinearColor
+					{
+						if (Net == nullptr || i >= Net->GetCachedPlayers().Num()) return IceBrawlerUI::Palette::FrostedPill;
+						const FClientPlayerView& P = Net->GetCachedPlayers()[i];
+						if (P.bIsEliminated) return FLinearColor(0.015f, 0.030f, 0.060f, 0.56f);
+						return (P.PlayerId == Net->GetLocalPlayerId())
+							? FLinearColor(0.032f, 0.088f, 0.175f, 0.88f)
+							: IceBrawlerUI::Palette::FrostedPill;
+					})
+					.Padding(FMargin(11.0f, 6.0f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 7.0f, 0.0f)
+						[
+							SNew(SBox).WidthOverride(7.0f).HeightOverride(7.0f)
+							[
+								SNew(SBorder)
+								.BorderImage(Theme.WhiteRounded6Brush.Get())
+								.BorderBackgroundColor_Lambda([this, i]() -> FLinearColor
+								{
+									if (Net != nullptr && i < Net->GetCachedPlayers().Num())
+									{
+										const FClientPlayerView& P = Net->GetCachedPlayers()[i];
+										if (P.bIsEliminated) return FLinearColor(0.35f, 0.40f, 0.48f, 0.65f);
+										if (const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(P.Animal))
+										{
+											return Info->Accent;
+										}
+									}
+									return IceBrawlerUI::Palette::GlacierCyan;
+								})
+								.Padding(0.0f)
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+						[
+							SNew(SBox).WidthOverride(92.0f)
+							[
+								SNew(STextBlock)
+								.Font(IceBrawlerUI::MakeFont("Bold", 9.5f, 20))
+								.Text_Lambda([this, i]() -> FText
+								{
+									if (Net == nullptr || i >= Net->GetCachedPlayers().Num()) return FText::GetEmpty();
+									const FClientPlayerView& P = Net->GetCachedPlayers()[i];
+									return FText::FromString(P.PlayerName.Left(12));
+								})
+								.ColorAndOpacity_Lambda([this, i]() -> FSlateColor
+								{
+									if (Net != nullptr && i < Net->GetCachedPlayers().Num())
+									{
+										const FClientPlayerView& P = Net->GetCachedPlayers()[i];
+										if (P.bIsEliminated) return IceBrawlerUI::Palette::IceSubtle;
+										if (P.PlayerId == Net->GetLocalPlayerId()) return IceBrawlerUI::Palette::GlacierCyan;
+									}
+									return IceBrawlerUI::Palette::FrostWhite;
+								})
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(SBox).WidthOverride(64.0f).HeightOverride(6.0f)
+							.Visibility_Lambda([this, i]()
+							{
+								return (Net != nullptr && i < Net->GetCachedPlayers().Num() && !Net->GetCachedPlayers()[i].bIsEliminated)
+									? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+							})
+							[
+								SNew(SOverlay)
+								+ SOverlay::Slot()
+								[
+									SNew(SBorder).BorderImage(Theme.StatTrackBrush.Get()).Padding(0.0f)
+								]
+								+ SOverlay::Slot().HAlign(HAlign_Left)
+								[
+									SNew(SBox)
+									.WidthOverride_Lambda([this, i]() -> FOptionalSize
+									{
+										if (Net != nullptr && i < Net->GetCachedPlayers().Num())
+										{
+											return FOptionalSize(64.0f * FMath::Clamp(static_cast<float>(Net->GetCachedPlayers()[i].Health) / 100.0f, 0.0f, 1.0f));
+										}
+										return FOptionalSize(64.0f);
+									})
+									[
+										SNew(SBorder)
+										.BorderImage(Theme.WhiteRounded6Brush.Get())
+										.BorderBackgroundColor_Lambda([this, i]() -> FLinearColor
+										{
+											const int32 Hp = (Net != nullptr && i < Net->GetCachedPlayers().Num()) ? Net->GetCachedPlayers()[i].Health : 100;
+											return IceBrawlerUI::GetHealthColor(Hp);
+										})
+										.Padding(0.0f)
+									]
+								]
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Visibility_Lambda([this, i]()
+							{
+								return (Net != nullptr && i < Net->GetCachedPlayers().Num() && Net->GetCachedPlayers()[i].bIsEliminated)
+									? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+							})
+							.Font(IceBrawlerUI::MakeFont("Black", 8.0f, 90))
+							.Text(FText::FromString(TEXT("OUT")))
+							.ColorAndOpacity(IceBrawlerUI::Palette::AlertCrimsonText)
+						]
+					]
+				];
+		}
+
+		return SNew(SOverlay)
 			.Visibility_Lambda([this]()
 			{
-				return IsPhase(EGameMatchPhase::Playing) ? EVisibility::Visible : EVisibility::Collapsed;
+				return IsPhase(EGameMatchPhase::Playing) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
 			})
-			.BorderImage(Theme.TopPillBrush.Get())
-			.Padding(FMargin(18.0f, 11.0f))
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(0.0f, 12.0f, 0.0f, 0.0f)
 			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 14.0f, 0.0f)
+				FeedBox
+			]
+			+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0.0f, 20.0f, 0.0f, 0.0f)
+			[
+				SNew(SBorder)
+				.Visibility_Lambda([this]()
+				{
+					return (FPlatformTime::Seconds() < BannerExpireSec && !BannerTitle.IsEmpty())
+						? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+				})
+				.BorderImage_Lambda([this]() -> const FSlateBrush*
+				{
+					return bBannerCrimson ? Theme.BannerCrimsonBrush.Get() : Theme.BannerGoldBrush.Get();
+				})
+				.Padding(FMargin(28.0f, 12.0f))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+					[
+						SNew(STextBlock)
+						.Font(IceBrawlerUI::MakeFont("Black", 19.0f, 70))
+						.Text_Lambda([this]() { return FText::FromString(BannerTitle); })
+						.ColorAndOpacity_Lambda([this]() -> FSlateColor
+						{
+							return bBannerCrimson ? IceBrawlerUI::Palette::AlertCrimsonText : IceBrawlerUI::Palette::GoldAccent;
+						})
+					]
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f, 0.0f, 0.0f)
+					[
+						SNew(STextBlock)
+						.Font(IceBrawlerUI::MakeFont("Medium", 10.0f, 40))
+						.Text_Lambda([this]() { return FText::FromString(BannerSubtitle); })
+						.ColorAndOpacity(IceBrawlerUI::Palette::FrostWhite)
+					]
+				]
+			]
+			+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0.0f, 12.0f, 0.0f, 0.0f)
+			[
+				StandingsStrip
+			];
+	}
+
+	TSharedRef<SWidget> BuildKeycapChip(const FString& KeyText, const FString& ActionText)
+	{
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+			[
+				SNew(SBorder)
+				.BorderImage(Theme.KeycapBrush.Get())
+				.Padding(FMargin(6.0f, 3.0f))
 				[
 					SNew(STextBlock)
-					.Font(IceBrawlerUI::MakeFont("Bold", 11.5f, 40))
-					.Text_Lambda([this]() -> FText
-					{
-						if (const FClientPlayerView* Me = FindLocalPlayerView())
-						{
-							return FText::FromString(FString::Printf(TEXT("HP %d / 100   •   SCORE %d"), Me->Health, Me->TotalScore));
-						}
-						return FText::FromString(TEXT("HP 100 / 100"));
-					})
-					.ColorAndOpacity(IceBrawlerUI::Palette::OnlineEmerald)
+					.Font(IceBrawlerUI::MakeFont("Black", 8.5f, 40))
+					.Text(FText::FromString(KeyText))
+					.ColorAndOpacity(IceBrawlerUI::Palette::GlacierCyan)
 				]
-				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0.0f, 0.0f, 16.0f, 0.0f)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Font(IceBrawlerUI::MakeFont("Medium", 9.0f, 30))
+				.Text(FText::FromString(ActionText))
+				.ColorAndOpacity(IceBrawlerUI::Palette::IceMuted)
+			];
+	}
+
+	TSharedRef<SWidget> BuildGameplayBottomHUD()
+	{
+		return SNew(SHorizontalBox)
+			.Visibility_Lambda([this]()
+			{
+				return IsPhase(EGameMatchPhase::Playing) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+			})
+
+			// Bottom-Left Compact Luxury Fighter Vitals Card
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+			[
+				SNew(SBox).WidthOverride(378.0f)
 				[
-					SNew(SProgressBar)
-					.Percent_Lambda([this]() -> TOptional<float>
-					{
-						if (const FClientPlayerView* Me = FindLocalPlayerView())
-						{
-							return FMath::Clamp(static_cast<float>(Me->Health) / 100.0f, 0.0f, 1.0f);
-						}
-						return 1.0f;
-					})
-					.FillColorAndOpacity(IceBrawlerUI::Palette::GlacierCyan)
+					SNew(SBorder)
+					.BorderImage(Theme.GlassCardBrush.Get())
+					.Padding(FMargin(14.0f, 12.0f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 12.0f, 0.0f)
+						[
+							SNew(SBox).WidthOverride(50.0f).HeightOverride(62.0f)
+							[
+								SNew(SBorder)
+								.BorderImage(Theme.SubCardBrush.Get())
+								.Padding(2.0f)
+								[
+									SNew(SScaleBox).Stretch(EStretch::ScaleToFill)
+									[
+										SNew(SImage)
+										.Image_Lambda([this]() -> const FSlateBrush*
+										{
+											if (const FClientPlayerView* Me = FindLocalPlayerView())
+											{
+												if (const FSlateBrush* B = Theme.GetPortraitBrush(Me->Animal))
+												{
+													return B;
+												}
+											}
+											return Theme.SubCardBrush.Get();
+										})
+									]
+								]
+							]
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+							[
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+								[
+									SNew(STextBlock)
+									.Font(IceBrawlerUI::MakeFont("Black", 11.5f, 40))
+									.Text_Lambda([this]() -> FText
+									{
+										if (const FClientPlayerView* Me = FindLocalPlayerView())
+										{
+											if (const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(Me->Animal))
+											{
+												return FText::FromString(Info->Name);
+											}
+											return FText::FromString(Me->PlayerName.ToUpper());
+										}
+										return FText::FromString(TEXT("FIGHTER"));
+									})
+									.ColorAndOpacity(IceBrawlerUI::Palette::FrostWhite)
+								]
+								+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+								[
+									SNew(STextBlock)
+									.Font(IceBrawlerUI::MakeFont("Black", 11.0f, 60))
+									.Text_Lambda([this]() -> FText
+									{
+										const int32 Score = (FindLocalPlayerView() != nullptr) ? FindLocalPlayerView()->TotalScore : 0;
+										return FText::FromString(FString::Printf(TEXT("SCORE %d"), Score));
+									})
+									.ColorAndOpacity(IceBrawlerUI::Palette::GoldAccent)
+								]
+							]
+
+							// Dynamic Color-Shifting Rounded Health Bar + Numeric HP
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 7.0f)
+							[
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+								[
+									SNew(SBox).WidthOverride(206.0f).HeightOverride(10.0f)
+									[
+										SNew(SOverlay)
+										+ SOverlay::Slot()
+										[
+											SNew(SBorder).BorderImage(Theme.StatTrackBrush.Get()).Padding(0.0f)
+										]
+										+ SOverlay::Slot().HAlign(HAlign_Left)
+										[
+											SNew(SBox)
+											.WidthOverride_Lambda([this]() -> FOptionalSize
+											{
+												const int32 Hp = (FindLocalPlayerView() != nullptr) ? FindLocalPlayerView()->Health : 100;
+												return FOptionalSize(206.0f * FMath::Clamp(static_cast<float>(Hp) / 100.0f, 0.0f, 1.0f));
+											})
+											[
+												SNew(SBorder)
+												.BorderImage(Theme.WhiteRounded6Brush.Get())
+												.BorderBackgroundColor_Lambda([this]() -> FLinearColor
+												{
+													const int32 Hp = (FindLocalPlayerView() != nullptr) ? FindLocalPlayerView()->Health : 100;
+													return IceBrawlerUI::GetHealthColor(Hp);
+												})
+												.Padding(0.0f)
+											]
+										]
+									]
+								]
+								+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+								[
+									SNew(STextBlock)
+									.Font(IceBrawlerUI::MakeFont("Black", 11.0f, 30))
+									.Text_Lambda([this]() -> FText
+									{
+										const int32 Hp = (FindLocalPlayerView() != nullptr) ? FindLocalPlayerView()->Health : 100;
+										return FText::FromString(FString::Printf(TEXT("%d HP"), Hp));
+									})
+									.ColorAndOpacity_Lambda([this]() -> FSlateColor
+									{
+										const int32 Hp = (FindLocalPlayerView() != nullptr) ? FindLocalPlayerView()->Health : 100;
+										return IceBrawlerUI::GetHealthColor(Hp);
+									})
+								]
+							]
+
+							// Live Interpolated Action State + Knockdown Risk Warning
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+								[
+									SNew(STextBlock)
+									.Font(IceBrawlerUI::MakeFont("Bold", 8.5f, 90))
+									.Text_Lambda([this]() -> FText
+									{
+										if (Net != nullptr)
+										{
+											IceBrawlerNet::FPlayerSnapshot Snap{};
+											if (Net->GetInterpolatedSnapshot(static_cast<uint32>(Net->GetLocalPlayerId()), Snap))
+											{
+												return FText::FromString(IceBrawlerUI::GetActionStateDisplay(Snap.ActionState, Snap.IsEliminated != 0));
+											}
+										}
+										return FText::FromString(TEXT("READY"));
+									})
+									.ColorAndOpacity(IceBrawlerUI::Palette::IceMuted)
+								]
+								+ SHorizontalBox::Slot().FillWidth(1.0f)[ SNew(SSpacer) ]
+								+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+								[
+									SNew(STextBlock)
+									.Visibility_Lambda([this]()
+									{
+										const FClientPlayerView* Me = FindLocalPlayerView();
+										return (Me != nullptr && !Me->bIsEliminated && Me->Health <= 30)
+											? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+									})
+									.Font(IceBrawlerUI::MakeFont("Black", 8.0f, 80))
+									.Text(FText::FromString(TEXT("KNOCKDOWN RISK")))
+									.ColorAndOpacity(IceBrawlerUI::Palette::AlertCrimsonText)
+								]
+							]
+						]
+					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			]
+
+			+ SHorizontalBox::Slot().FillWidth(1.0f)[ SNew(SSpacer) ]
+
+			// Bottom-Right Compact Keycap Control Legend
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+			[
+				SNew(SScaleBox)
+				.Stretch(EStretch::ScaleToFit)
+				.StretchDirection(EStretchDirection::DownOnly)
 				[
-					SNew(STextBlock)
-					.Font(IceBrawlerUI::MakeFont("Medium", 10.0f))
-					.Text(FText::FromString(TEXT("WASD: Move  |  Shift: Sprint  |  Space: Jump  |  LMB: Punch  |  RMB: Kick  |  Q: Defend  |  E: Dodge")))
-					.ColorAndOpacity(IceBrawlerUI::Palette::IceMuted)
+					SNew(SBorder)
+					.BorderImage(Theme.TopPillBrush.Get())
+					.Padding(FMargin(14.0f, 9.0f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)[ BuildKeycapChip(TEXT("WASD"), TEXT("Move")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)[ BuildKeycapChip(TEXT("SHIFT"), TEXT("Sprint")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)[ BuildKeycapChip(TEXT("SPACE"), TEXT("Jump")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)[ BuildKeycapChip(TEXT("LMB"), TEXT("Punch")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)[ BuildKeycapChip(TEXT("RMB"), TEXT("Kick")) ]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)[ BuildKeycapChip(TEXT("Q"), TEXT("Guard")) ]
+						+ SHorizontalBox::Slot().AutoWidth()[ BuildKeycapChip(TEXT("E"), TEXT("Dodge")) ]
+					]
 				]
 			];
 	}
@@ -1480,6 +2024,12 @@ private:
 	APlayerController* PC = nullptr;
 	TSharedPtr<SEditableTextBox> IpTextBox;
 	TSharedPtr<SEditableTextBox> NameTextBox;
+
+	TArray<FCombatFeedEntry> CombatFeed;
+	FString BannerTitle;
+	FString BannerSubtitle;
+	double BannerExpireSec = 0.0;
+	bool bBannerCrimson = false;
 };
 
 void AIceBrawlerHUD::BeginPlay()
@@ -1497,6 +2047,13 @@ void AIceBrawlerHUD::BeginPlay()
 		GEngine->GameViewport->AddViewportWidgetContent(RootWidget.ToSharedRef(), 10);
 	}
 
+	if (Net != nullptr)
+	{
+		Net->OnRoundStarted.AddDynamic(this, &AIceBrawlerHUD::HandleRoundStarted);
+		Net->OnCombatEventReceived.AddDynamic(this, &AIceBrawlerHUD::HandleCombatEvent);
+		Net->OnPlayerEliminatedNet.AddDynamic(this, &AIceBrawlerHUD::HandlePlayerEliminated);
+	}
+
 	if (PC != nullptr)
 	{
 		PC->SetInputMode(FInputModeGameAndUI());
@@ -1506,10 +2063,41 @@ void AIceBrawlerHUD::BeginPlay()
 
 void AIceBrawlerHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr)
+	{
+		Net->OnRoundStarted.RemoveDynamic(this, &AIceBrawlerHUD::HandleRoundStarted);
+		Net->OnCombatEventReceived.RemoveDynamic(this, &AIceBrawlerHUD::HandleCombatEvent);
+		Net->OnPlayerEliminatedNet.RemoveDynamic(this, &AIceBrawlerHUD::HandlePlayerEliminated);
+	}
+
 	if (RootWidget.IsValid() && GEngine != nullptr && GEngine->GameViewport != nullptr)
 	{
 		GEngine->GameViewport->RemoveViewportWidgetContent(RootWidget.ToSharedRef());
 		RootWidget.Reset();
 	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void AIceBrawlerHUD::HandleRoundStarted(int32 RoundNumber)
+{
+	if (RootWidget.IsValid())
+	{
+		RootWidget->NotifyRoundStarted(RoundNumber);
+	}
+}
+
+void AIceBrawlerHUD::HandleCombatEvent(int32 AttackerId, int32 VictimId, uint8 EventKind, int32 Damage)
+{
+	if (RootWidget.IsValid())
+	{
+		RootWidget->NotifyCombatEvent(AttackerId, VictimId, EventKind, Damage);
+	}
+}
+
+void AIceBrawlerHUD::HandlePlayerEliminated(int32 PlayerId)
+{
+	if (RootWidget.IsValid())
+	{
+		RootWidget->NotifyPlayerEliminated(PlayerId);
+	}
 }

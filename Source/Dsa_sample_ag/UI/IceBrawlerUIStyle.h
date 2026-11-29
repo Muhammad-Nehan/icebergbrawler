@@ -97,6 +97,33 @@ namespace IceBrawlerUI
 		return nullptr;
 	}
 
+	inline FLinearColor GetHealthColor(int32 Health)
+	{
+		if (Health > 60) return FLinearColor(0.22f, 0.88f, 0.94f, 1.0f);
+		if (Health > 30) return FLinearColor(0.98f, 0.78f, 0.34f, 1.0f);
+		return FLinearColor(0.96f, 0.32f, 0.36f, 1.0f);
+	}
+
+	inline const TCHAR* GetActionStateDisplay(uint8 ActionState, bool bEliminated)
+	{
+		if (bEliminated) return TEXT("ELIMINATED");
+		switch (static_cast<IceBrawlerNet::EActionState>(ActionState))
+		{
+		case IceBrawlerNet::EActionState::Sprint:    return TEXT("SPRINTING");
+		case IceBrawlerNet::EActionState::Jump:      return TEXT("AIRBORNE");
+		case IceBrawlerNet::EActionState::Punch:     return TEXT("PUNCH STRIKE");
+		case IceBrawlerNet::EActionState::Kick:      return TEXT("HEAVY KICK");
+		case IceBrawlerNet::EActionState::Defend:    return TEXT("GUARD / PARRY");
+		case IceBrawlerNet::EActionState::Dodge:     return TEXT("DODGE DASH");
+		case IceBrawlerNet::EActionState::Fall:      return TEXT("FALLING!");
+		case IceBrawlerNet::EActionState::Knockdown: return TEXT("KNOCKED DOWN!");
+		case IceBrawlerNet::EActionState::Recovery:  return TEXT("RECOVERING");
+		case IceBrawlerNet::EActionState::Run:       return TEXT("RUNNING");
+		case IceBrawlerNet::EActionState::Walk:      return TEXT("MOVING");
+		default:                                     return TEXT("READY");
+		}
+	}
+
 	inline FSlateFontInfo MakeFont(const FName& Typeface, float Size, int32 LetterSpacing = 0)
 	{
 		FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle(Typeface, Size);
@@ -129,6 +156,9 @@ namespace IceBrawlerUI
 		TUniquePtr<FSlateRoundedBoxBrush> WhiteRounded10Brush;
 		TUniquePtr<FSlateRoundedBoxBrush> WhiteRounded14Brush;
 		TUniquePtr<FSlateRoundedBoxBrush> StatTrackBrush;
+		TUniquePtr<FSlateRoundedBoxBrush> KeycapBrush;
+		TUniquePtr<FSlateRoundedBoxBrush> BannerGoldBrush;
+		TUniquePtr<FSlateRoundedBoxBrush> BannerCrimsonBrush;
 		TUniquePtr<FSlateRoundedBoxBrush> CardFrameNormalBrush;
 		TUniquePtr<FSlateRoundedBoxBrush> CardFrameSelectedBrush;
 		TUniquePtr<FSlateRoundedBoxBrush> CardFrameTakenBrush;
@@ -212,7 +242,13 @@ namespace IceBrawlerUI
 			WhiteRounded6Brush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 6.0f);
 			WhiteRounded10Brush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 10.0f);
 			WhiteRounded14Brush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor::White, 14.0f);
-			StatTrackBrush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor(0.06f, 0.12f, 0.22f, 0.90f), 3.0f);
+			StatTrackBrush = MakeUnique<FSlateRoundedBoxBrush>(FLinearColor(0.06f, 0.12f, 0.22f, 0.90f), 4.0f);
+			KeycapBrush = MakeUnique<FSlateRoundedBoxBrush>(
+				FLinearColor(0.06f, 0.14f, 0.25f, 0.92f), 5.0f, FLinearColor(0.45f, 0.82f, 1.0f, 0.35f), 1.0f);
+			BannerGoldBrush = MakeUnique<FSlateRoundedBoxBrush>(
+				FLinearColor(0.032f, 0.065f, 0.130f, 0.90f), 14.0f, FLinearColor(0.98f, 0.80f, 0.42f, 0.85f), 1.6f);
+			BannerCrimsonBrush = MakeUnique<FSlateRoundedBoxBrush>(
+				FLinearColor(0.14f, 0.03f, 0.06f, 0.90f), 14.0f, FLinearColor(0.96f, 0.34f, 0.38f, 0.85f), 1.6f);
 
 			CardFrameNormalBrush = MakeUnique<FSlateRoundedBoxBrush>(
 				FLinearColor(0.025f, 0.058f, 0.122f, 0.90f), 14.0f, FLinearColor(0.45f, 0.80f, 1.0f, 0.22f), 1.15f);
