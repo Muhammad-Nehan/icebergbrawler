@@ -1,0 +1,341 @@
+[
+  {
+    "slot": 0,
+    "name": "Material_13",
+    "type": "pbr",
+    "color": [
+      0.23999999463558197,
+      0.10999999940395355,
+      0.04500000178813934
+    ],
+    "roughness": 0.5199999809265137,
+    "metallic": 0.07999999821186066,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_6_002.png",
+    "orm_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_5_002.png"
+  },
+  {
+    "slot": 1,
+    "name": "Material_0",
+    "type": "pbr",
+    "color": [
+      0.2199999988079071,
+      0.10499999672174454,
+      0.04800000041723251
+    ],
+    "roughness": 0.7200000286102295,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_1_002.png",
+    "orm_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_0_002.png"
+  },
+  {
+    "slot": 2,
+    "name": "Material_1",
+    "type": "pbr",
+    "color": [
+      0.5600000023841858,
+      0.3700000047683716,
+      0.20000000298023224
+    ],
+    "roughness": 0.8399999737739563,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_1_002.png",
+    "orm_tex": null
+  },
+  {
+    "slot": 3,
+    "name": "Material_2",
+    "type": "pbr",
+    "color": [
+      0.04373503103852272,
+      0.006512090563774109,
+      0.012286487966775894
+    ],
+    "roughness": 0.699999988079071,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 4,
+    "name": "Material_3",
+    "type": "pbr",
+    "color": [
+      1.0,
+      0.9646862745285034,
+      0.8713670969009399
+    ],
+    "roughness": 0.1599999964237213,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 5,
+    "name": "Material_4",
+    "type": "pbr",
+    "color": [
+      0.00802319310605526,
+      0.011612244881689548,
+      0.019382361322641373
+    ],
+    "roughness": 0.1599999964237213,
+    "metallic": 0.05999999865889549,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 6,
+    "name": "Material_5",
+    "type": "pbr",
+    "color": [
+      0.6938717365264893,
+      0.12743768095970154,
+      0.18116424977779388
+    ],
+    "roughness": 0.41999998688697815,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 7,
+    "name": "Material_6",
+    "type": "pbr",
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "roughness": 0.10000000149011612,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 8,
+    "name": "Material_7",
+    "type": "pbr",
+    "color": [
+      0.949999988079071,
+      0.47999998927116394,
+      0.03999999910593033
+    ],
+    "roughness": 0.11999999731779099,
+    "metallic": 0.0,
+    "emissive": [
+      0.8500000238418579,
+      0.3499999940395355,
+      0.019999999552965164
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 9,
+    "name": "Material_8",
+    "type": "translucent_rim",
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "emissive": [
+      0.15,
+      0.15,
+      0.15
+    ],
+    "opacity": 0.12
+  },
+  {
+    "slot": 10,
+    "name": "Material_9",
+    "type": "pbr",
+    "color": [
+      0.10000000149011612,
+      0.04500000178813934,
+      0.019999999552965164
+    ],
+    "roughness": 0.8199999928474426,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_1_002.png",
+    "orm_tex": null
+  },
+  {
+    "slot": 11,
+    "name": "Material_10",
+    "type": "pbr",
+    "color": [
+      0.5840784311294556,
+      0.15896083414554596,
+      0.18782077729701996
+    ],
+    "roughness": 0.6499999761581421,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 12,
+    "name": "Material_11",
+    "type": "pbr",
+    "color": [
+      0.46000000834465027,
+      0.23999999463558197,
+      0.20000000298023224
+    ],
+    "roughness": 0.7599999904632568,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 13,
+    "name": "Material_12",
+    "type": "pbr",
+    "color": [
+      0.7599999904632568,
+      0.6800000071525574,
+      0.5400000214576721
+    ],
+    "roughness": 0.8799999952316284,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_3_002.png",
+    "orm_tex": null
+  },
+  {
+    "slot": 14,
+    "name": "Material_14",
+    "type": "pbr",
+    "color": [
+      0.9200000166893005,
+      0.5600000023841858,
+      0.07999999821186066
+    ],
+    "roughness": 0.14000000059604645,
+    "metallic": 0.25,
+    "emissive": [
+      0.550000011920929,
+      0.23999999463558197,
+      0.009999999776482582
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  },
+  {
+    "slot": 15,
+    "name": "Material_15",
+    "type": "pbr",
+    "color": [
+      0.04500000178813934,
+      0.054999999701976776,
+      0.03999999910593033
+    ],
+    "roughness": 0.8600000143051147,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_8_002.png",
+    "orm_tex": null
+  },
+  {
+    "slot": 16,
+    "name": "Material_16",
+    "type": "pbr",
+    "color": [
+      0.04500000178813934,
+      0.25999999046325684,
+      0.10499999672174454
+    ],
+    "roughness": 0.8399999737739563,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\GrizzlyBear\\Textures\\Image_8_002.png",
+    "orm_tex": null
+  },
+  {
+    "slot": 17,
+    "name": "M_Bjorn_Leather.001",
+    "type": "pbr",
+    "color": [
+      0.1599999964237213,
+      0.07500000298023224,
+      0.03200000151991844
+    ],
+    "roughness": 0.5799999833106995,
+    "metallic": 0.0,
+    "emissive": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "color_tex": null,
+    "orm_tex": null
+  }
+]
