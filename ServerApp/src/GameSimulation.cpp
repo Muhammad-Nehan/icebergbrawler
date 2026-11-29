@@ -286,6 +286,7 @@ namespace IceBrawlerServer
 		CurrentRound = RoundNum;
 		MatchPhase = IceBrawlerNet::EMatchPhase::Playing;
 		PhaseTimerSec = IceBrawlerNet::ROUND_DURATION_SEC;
+		RoundEndDelayTimer = -1.0f;
 		ScheduledEvents.Clear();
 
 		uint8_t Index = 0;
@@ -332,9 +333,17 @@ namespace IceBrawlerServer
 
 		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
 		{
-			if (P != nullptr && !P->IsEliminated)
+			if (P == nullptr)
+			{
+				return;
+			}
+			if (!P->IsEliminated)
 			{
 				SimulatePlayerPhysics(P, DeltaSec, CurrentTimeSec);
+			}
+			else
+			{
+				SimulateWaterSink(P, DeltaSec, CurrentTimeSec);
 			}
 		});
 
@@ -351,9 +360,29 @@ namespace IceBrawlerServer
 
 		BroadcastWorldSnapshot(CurrentTimeSec);
 
-		if ((Network.GetPlayerList().Size() > 1 && ActiveCount <= 1) || (Network.GetPlayerList().Size() == 1 && ActiveCount == 0) || PhaseTimerSec <= 0.0f)
+		if (PhaseTimerSec <= 0.0f)
 		{
 			EndRound(CurrentTimeSec);
+			return;
+		}
+
+		const bool ShouldEndByElim = (Network.GetPlayerList().Size() > 1 && ActiveCount <= 1) ||
+			(Network.GetPlayerList().Size() == 1 && ActiveCount == 0);
+		if (ShouldEndByElim)
+		{
+			if (RoundEndDelayTimer < 0.0f)
+			{
+				// Let players watch the final plunge, splash, and bob before Round Results
+				RoundEndDelayTimer = 2.2f;
+			}
+			else
+			{
+				RoundEndDelayTimer -= DeltaSec;
+				if (RoundEndDelayTimer <= 0.0f)
+				{
+					EndRound(CurrentTimeSec);
+				}
+			}
 		}
 	}
 
@@ -682,11 +711,44 @@ namespace IceBrawlerServer
 		Player->IsEliminated = true;
 		Player->EliminationTime = CurrentTimeSec;
 		Player->ActionState = IceBrawlerNet::EActionState::Eliminated;
-		Player->VelX = 0.0f;
-		Player->VelY = 0.0f;
+		// Preserve damped splash momentum so the fighter plunges into the water rather than halting in mid-air
+		Player->VelX *= 0.35f;
+		Player->VelY *= 0.35f;
+		Player->VelZ = std::fmin(Player->VelZ * 0.45f, -200.0f);
 
 		const uint32_t ElimId = Player->PlayerId;
 		Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpPlayerEliminated, &ElimId, sizeof(ElimId));
+	}
+
+	void FGameSimulation::SimulateWaterSink(FServerPlayer* P, float DeltaSec, double CurrentTimeSec)
+	{
+		// Only apply water plunge/buoyancy to players who fell off the iceberg (not 0-HP KOs on the ice)
+		if (P->PosZ >= 20.0f)
+		{
+			return;
+		}
+
+		const float Drag = std::exp(-4.5f * DeltaSec);
+		P->VelX *= Drag;
+		P->VelY *= Drag;
+		P->VelZ *= Drag;
+
+		const double SinceElim = CurrentTimeSec - P->EliminationTime;
+		if (SinceElim < 0.90)
+		{
+			// Brief splash plunge followed by buoyant bob around SEA_SURFACE_Z_CM - 25
+			const float TargetBobZ = IceBrawlerNet::SEA_SURFACE_Z_CM - 25.0f + 14.0f * std::sin(static_cast<float>(SinceElim) * 9.0f);
+			P->VelZ += (TargetBobZ - P->PosZ) * 14.0f * DeltaSec;
+		}
+		else
+		{
+			// Gently sink beneath the arctic waves
+			P->VelZ += (-120.0f - P->VelZ) * 2.5f * DeltaSec;
+		}
+
+		P->PosX += P->VelX * DeltaSec;
+		P->PosY += P->VelY * DeltaSec;
+		P->PosZ = std::fmax(-380.0f, P->PosZ + P->VelZ * DeltaSec);
 	}
 
 	void FGameSimulation::ProcessScheduledEvents(double CurrentTimeSec)

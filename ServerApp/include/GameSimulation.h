@@ -55,6 +55,7 @@ namespace IceBrawlerServer
 		void BroadcastWorldSnapshot(double CurrentTimeSec);
 
 		void SimulatePlayerPhysics(FServerPlayer* P, float DeltaSec, double CurrentTimeSec);
+		void SimulateWaterSink(FServerPlayer* P, float DeltaSec, double CurrentTimeSec);
 		void ResolvePlayerCollisions(double CurrentTimeSec);
 		void PerformMeleeAttack(FServerPlayer* Attacker, bool IsKick, double CurrentTimeSec);
 		void ApplyKnockbackAndCheckKnockdown(FServerPlayer* Target, float DirX, float DirY, float Impulse, double CurrentTimeSec);
@@ -70,6 +71,7 @@ namespace IceBrawlerServer
 		uint8_t CurrentRound = 1;
 		uint32_t ServerTickCounter = 0;
 		float PhaseTimerSec = IceBrawlerNet::MATCHMAKING_DURATION_SEC;
+		float RoundEndDelayTimer = -1.0f;
 		double StateBroadcastAccum = 0.0;
 	};
 }

@@ -10,6 +10,7 @@ class USpringArmComponent;
 class UCameraComponent;
 class UTextRenderComponent;
 class UAnimSequence;
+class AIcebergArenaActor;
 
 UCLASS()
 class DSA_SAMPLE_AG_API AAnimalBrawlerCharacter : public ACharacter
@@ -97,8 +98,12 @@ private:
 	bool bKickQueued = false;
 	bool bDodgeQueued = false;
 
+	UPROPERTY()
+	TWeakObjectPtr<AIcebergArenaActor> CachedArena;
+
 	FVector TargetServerPos = FVector::ZeroVector;
 	FRotator TargetServerRot = FRotator::ZeroRotator;
 	bool bHasReceivedSnapshot = false;
+	bool bHasTriggeredSeaSplash = false;
 	float InputSendAccum = 0.0f;
 };

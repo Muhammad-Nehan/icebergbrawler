@@ -1,4 +1,5 @@
 #include "AnimalBrawlerCharacter.h"
+#include "Arena/IcebergArenaActor.h"
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -7,6 +8,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 AAnimalBrawlerCharacter::AAnimalBrawlerCharacter()
 {
@@ -66,6 +68,8 @@ void AAnimalBrawlerCharacter::ConfigurePlayer(int32 InPlayerId, bool bInIsLocalP
 	}
 
 	LoadAnimalMeshAndAnimations();
+	bHasTriggeredSeaSplash = false;
+	bHasReceivedSnapshot = false;
 	PlayStateAnimation(static_cast<uint8>(IceBrawlerNet::EActionState::Idle));
 }
 
@@ -240,12 +244,27 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 	else if (!bEliminated && bWasEliminated)
 	{
 		bSkippedElimAnim = false;
+		bHasTriggeredSeaSplash = false;
 		SetActorHiddenInGame(false);
 		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	}
 
 	TargetServerPos = FVector(Snap.PosX, Snap.PosY, Snap.PosZ);
 	TargetServerRot = FRotator(0.0f, Snap.YawDeg, 0.0f);
+
+	// Trigger ocean splash burst when the falling fighter plunges into the arctic sea
+	if (!bHasTriggeredSeaSplash && (TargetServerPos.Z <= -95.0f || (bEliminated && TargetServerPos.Z < -40.0f)))
+	{
+		bHasTriggeredSeaSplash = true;
+		if (!CachedArena.IsValid() && GetWorld() != nullptr)
+		{
+			CachedArena = Cast<AIcebergArenaActor>(UGameplayStatics::GetActorOfClass(GetWorld(), AIcebergArenaActor::StaticClass()));
+		}
+		if (CachedArena.IsValid())
+		{
+			CachedArena->SpawnWaterSplash(FVector(TargetServerPos.X, TargetServerPos.Y, IceBrawlerNet::SEA_SURFACE_Z_CM));
+		}
+	}
 
 	if (!bHasReceivedSnapshot)
 	{
