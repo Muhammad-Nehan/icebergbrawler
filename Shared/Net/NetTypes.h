@@ -17,8 +17,9 @@ namespace IceBrawlerNet
 
 	// Arena constants (centimeters, matching Unreal Engine units)
 	constexpr float ARENA_RADIUS_CM = 1400.0f;
-	constexpr float ELIMINATION_RADIUS_CM = 1520.0f;
-	constexpr float ELIMINATION_Z_CM = -160.0f;
+	constexpr float ELIMINATION_RADIUS_CM = 4200.0f;
+	constexpr float SEA_SURFACE_Z_CM = -140.0f;
+	constexpr float ELIMINATION_Z_CM = -105.0f;
 	constexpr float PLAYER_CAPSULE_RADIUS_CM = 42.0f;
 
 	enum class EAnimalType : uint8_t
