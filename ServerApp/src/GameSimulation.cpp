@@ -836,35 +836,12 @@ namespace IceBrawlerServer
 			return;
 		}
 
-		// 1. 4 Sculpted Rim Glacial Peaks (solid non-passable walls + snappy elastic bump & bounce!)
-		struct FGlacialPeakSpec { float Deg; float Dist; float Height; float BaseWidth; };
-		static const FGlacialPeakSpec Peaks[4] = {
-			{  42.0f, 1560.0f, 460.0f, 235.0f },
-			{  68.0f, 1590.0f, 640.0f, 275.0f },
-			{  96.0f, 1550.0f, 480.0f, 245.0f },
-			{ 132.0f, 1540.0f, 380.0f, 205.0f },
-		};
-		const float FootZ = std::fmax(0.0f, P->PosZ - 92.0f);
-		for (const auto& Peak : Peaks)
+		auto HandleBounceFeedback = [&](float ImpactVn, float MinEventSpeed, float KnockThreshold, uint8_t EventScale = 25)
 		{
-			const float Rad = Peak.Deg * (PI_F / 180.0f);
-			const float Taper = std::fmax(0.28f, 1.0f - (FootZ / Peak.Height) * 0.72f);
-			float HitNx = 0.0f, HitNy = 0.0f;
-			const float ImpactVn = CollideVerticalCylinder(
-				P,
-				std::cos(Rad) * Peak.Dist,
-				std::sin(Rad) * Peak.Dist,
-				Peak.BaseWidth * Taper,
-				Peak.Height,
-				0.80f,
-				340.0f,
-				&HitNx,
-				&HitNy);
-
-			if (ImpactVn > 190.0f && CurrentTimeSec >= P->ObstacleBounceCooldownEnd)
+			if (ImpactVn > MinEventSpeed && CurrentTimeSec >= P->ObstacleBounceCooldownEnd)
 			{
-				P->ObstacleBounceCooldownEnd = CurrentTimeSec + 0.26;
-				if (ImpactVn > 280.0f)
+				P->ObstacleBounceCooldownEnd = CurrentTimeSec + 0.24;
+				if (KnockThreshold > 0.0f && ImpactVn > KnockThreshold)
 				{
 					P->VelZ = std::fmax(P->VelZ, 125.0f);
 					P->IsGrounded = false;
@@ -874,34 +851,95 @@ namespace IceBrawlerServer
 				BounceEv.AttackerId = P->PlayerId;
 				BounceEv.VictimId = 0;
 				BounceEv.EventKind = 8; // ObstacleBounce
-				BounceEv.DamageDealt = static_cast<uint8_t>(std::fmin(255.0f, ImpactVn * 0.25f));
+				const uint8_t Scaled = static_cast<uint8_t>(std::fmin(255.0f, ImpactVn * 0.25f));
+				BounceEv.DamageDealt = (Scaled > EventScale) ? Scaled : EventScale;
 				Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &BounceEv, sizeof(BounceEv));
+			}
+		};
+
+		// 1. 4 Sculpted Multi-Lobe Rim Glacial Peaks (solid non-passable walls matching all 3 Blender lobes!)
+		struct FGlacialPeakSpec { float Deg; float Dist; float Height; float BaseWidth; };
+		static const FGlacialPeakSpec Peaks[4] = {
+			{  42.0f, 1560.0f, 460.0f, 225.0f },
+			{  68.0f, 1590.0f, 620.0f, 265.0f },
+			{  96.0f, 1550.0f, 480.0f, 235.0f },
+			{ 132.0f, 1540.0f, 390.0f, 195.0f },
+		};
+		const float FootZ = std::fmax(0.0f, P->PosZ - 92.0f);
+		for (const auto& Peak : Peaks)
+		{
+			const float Rad = Peak.Deg * (PI_F / 180.0f);
+			const float Ux = std::cos(Rad);
+			const float Uy = std::sin(Rad);
+			const float Vx = -Uy;
+			const float Vy = Ux;
+			const float Cx = Ux * Peak.Dist;
+			const float Cy = Uy * Peak.Dist;
+
+			struct FLobeSpec { float LocalR; float LocalT; float RadiusScale; float HeightScale; };
+			const FLobeSpec Lobes[3] = {
+				{  0.00f,  0.00f, 1.06f, 1.00f },
+				{ -0.48f,  0.28f, 0.70f, 0.72f },
+				{  0.45f, -0.26f, 0.62f, 0.60f },
+			};
+			for (const auto& Lobe : Lobes)
+			{
+				const float LobeH = Peak.Height * Lobe.HeightScale;
+				const float EffectiveZ = std::fmax(0.0f, FootZ - 90.0f);
+				const float Taper = std::fmax(0.40f, 1.0f - (EffectiveZ / LobeH) * 0.58f);
+				const float Lx = Cx + Ux * (Peak.BaseWidth * Lobe.LocalR) + Vx * (Peak.BaseWidth * Lobe.LocalT);
+				const float Ly = Cy + Uy * (Peak.BaseWidth * Lobe.LocalR) + Vy * (Peak.BaseWidth * Lobe.LocalT);
+				const float ImpactVn = CollideVerticalCylinder(
+					P,
+					Lx,
+					Ly,
+					Peak.BaseWidth * Lobe.RadiusScale * Taper,
+					LobeH,
+					0.82f,
+					340.0f);
+				HandleBounceFeedback(ImpactVn, 120.0f, 260.0f, 32);
 			}
 		}
 
-		// 2. 6 Arctic Brazier Torches ("candles") at radius 1320 cm
+		// 2. 6 Arctic Brazier Torches ("candle sticks") at radius 1320 cm (solid wide brazier + timber stand)
 		static const float TorchDegs[6] = { -65.0f, -20.0f, 25.0f, 70.0f, 120.0f, 200.0f };
 		for (float Deg : TorchDegs)
 		{
 			const float Rad = Deg * (PI_F / 180.0f);
-			const float ImpactVn = CollideVerticalCylinder(P, std::cos(Rad) * 1320.0f, std::sin(Rad) * 1320.0f, 26.0f, 215.0f, 0.62f, 210.0f);
-			if (ImpactVn > 240.0f && CurrentTimeSec >= P->ObstacleBounceCooldownEnd)
-			{
-				P->ObstacleBounceCooldownEnd = CurrentTimeSec + 0.26;
-				IceBrawlerNet::FCombatEventPayload BounceEv{P->PlayerId, 0, 8, 25};
-				Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &BounceEv, sizeof(BounceEv));
-			}
+			const float ImpactVn = CollideVerticalCylinder(P, std::cos(Rad) * 1320.0f, std::sin(Rad) * 1320.0f, 38.0f, 225.0f, 0.72f, 240.0f);
+			HandleBounceFeedback(ImpactVn, 110.0f, 0.0f, 24);
 		}
 
-		// 3. 3 Nordic Banner Poles at radius 1365 cm
+		// 3. 3 Nordic Banner Flags at radius 1365 cm (solid pole + full 88 cm waving banner cloth & 115 cm crossbar)
 		static const float BannerDegs[3] = { 52.0f, 84.0f, 112.0f };
 		for (float Deg : BannerDegs)
 		{
 			const float Rad = Deg * (PI_F / 180.0f);
-			CollideVerticalCylinder(P, std::cos(Rad) * 1365.0f, std::sin(Rad) * 1365.0f, 20.0f, 340.0f, 0.55f, 190.0f);
+			const float Ux = std::cos(Rad);
+			const float Uy = std::sin(Rad);
+			const float Vx = -Uy;
+			const float Vy = Ux;
+
+			// Center timber mast
+			const float PoleImpact = CollideVerticalCylinder(P, Ux * 1365.0f, Uy * 1365.0f, 34.0f, 340.0f, 0.74f, 250.0f);
+			HandleBounceFeedback(PoleImpact, 110.0f, 0.0f, 24);
+
+			// Left & Right banner cloth / crossbar wings so characters cannot clip sideways through flags
+			for (float SideSign : {-1.0f, 1.0f})
+			{
+				const float WingImpact = CollideVerticalCylinder(
+					P,
+					Ux * 1354.0f + Vx * (SideSign * 36.0f),
+					Uy * 1354.0f + Vy * (SideSign * 36.0f),
+					28.0f,
+					330.0f,
+					0.74f,
+					250.0f);
+				HandleBounceFeedback(WingImpact, 110.0f, 0.0f, 24);
+			}
 		}
 
-		// 4. 2 Safety Rope Barrier Arcs (6 wooden posts + 4 breakable horizontal rope spans!)
+		// 4. 2 Safety Rope Barrier Arcs (6 solid wooden posts + 4 breakable horizontal rope spans!)
 		static const float RopeArcs[2][3] = {
 			{ 140.0f, 158.0f, 176.0f },
 			{ 222.0f, 240.0f, 258.0f },
@@ -915,7 +953,8 @@ namespace IceBrawlerServer
 				const float Rad = RopeArcs[a][k] * (PI_F / 180.0f);
 				Px[k] = std::cos(Rad) * 1335.0f;
 				Py[k] = std::sin(Rad) * 1335.0f;
-				CollideVerticalCylinder(P, Px[k], Py[k], 20.0f, 145.0f, 0.58f, 200.0f);
+				const float PostImpact = CollideVerticalCylinder(P, Px[k], Py[k], 30.0f, 155.0f, 0.70f, 220.0f);
+				HandleBounceFeedback(PostImpact, 110.0f, 0.0f, 22);
 			}
 			for (int k = 0; k < 2; ++k)
 			{

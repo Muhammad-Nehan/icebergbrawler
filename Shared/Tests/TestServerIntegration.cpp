@@ -204,6 +204,30 @@ int main()
 		}
 	}
 
+	// Verify Client 3 running directly into Torch at 200 deg (r=1320) via UDP cannot pass through it
+	const float Torch200X = std::cos(200.0f * 3.14159265f / 180.0f) * 1320.0f;
+	const float Torch200Y = std::sin(200.0f * 3.14159265f / 180.0f) * 1320.0f;
+	for (int Tick = 0; Tick < 90; ++Tick)
+	{
+		FServerPlayer* P3 = Net.FindPlayer(Clients[3].PlayerId);
+		const float AimDeg = std::atan2(Torch200Y - P3->PosY, Torch200X - P3->PosX) * (180.0f / 3.14159265f);
+		FClientInputPayload In3{};
+		In3.MoveForward = 1.0f;
+		In3.ControlYawDeg = AimDeg;
+		In3.Buttons = BTN_Sprint;
+		IceBrawlerDSA::TCustomDynamicArray<uint8_t> UdpBuf;
+		FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, Clients[3].PlayerId, Clients[3].UdpSeq++, static_cast<uint32_t>(Time * 1000.0), In3, UdpBuf);
+		sendto(Clients[3].Udp, reinterpret_cast<const char*>(UdpBuf.RawData()), static_cast<int>(UdpBuf.Size()), 0,
+			reinterpret_cast<sockaddr*>(&Clients[3].ServerUdp), sizeof(Clients[3].ServerUdp));
+		Time += 1.0 / 60.0;
+		Net.PollNetwork(Time);
+		Sim.Tick(1.0f / 60.0f, Time);
+		const float DistToTorch = std::hypot(P3->PosX - Torch200X, P3->PosY - Torch200Y);
+		assert(DistToTorch >= (38.0f + PLAYER_CAPSULE_RADIUS_CM - 0.5f));
+	}
+	FServerPlayer* P3 = Net.FindPlayer(Clients[3].PlayerId);
+	assert(P3 != nullptr && !P3->IsEliminated);
+
 	// Verify animal physics profiles differ meaningfully in mass and speed
 	assert(FServerPhysicsConfig::GetProfileForAnimal(EAnimalType::GrizzlyBear).Mass >
 		FServerPhysicsConfig::GetProfileForAnimal(EAnimalType::ArcticFox).Mass);

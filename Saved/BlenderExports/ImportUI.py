@@ -43,6 +43,8 @@ def import_all_ui():
 
     import_ui_texture("T_UI_MenuBackdrop.png", "T_UI_MenuBackdrop", srgb=True)
     import_ui_texture("T_UI_MenuVignette.png", "T_UI_MenuVignette", srgb=True)
+    for animal in ("PolarBear", "GrizzlyBear", "ArcticWolf", "ArcticFox", "SnowLeopard"):
+        import_ui_texture(f"T_Portrait_{animal}.png", f"T_Portrait_{animal}", srgb=True)
     unreal.EditorAssetLibrary.save_directory("/Game/UI", only_if_is_dirty=False, recursive=True)
     unreal.log("ALL UI TEXTURES IMPORTED AND SAVED!")
 
