@@ -7,6 +7,23 @@ namespace IceBrawlerServer
 {
 	static constexpr float PI_F = 3.14159265f;
 
+	static float NormalizeAngleDeg(float Deg)
+	{
+		while (Deg > 180.0f) Deg -= 360.0f;
+		while (Deg < -180.0f) Deg += 360.0f;
+		return Deg;
+	}
+
+	static float MoveTowardAngleDeg(float CurrentDeg, float TargetDeg, float MaxStepDeg)
+	{
+		const float Delta = NormalizeAngleDeg(TargetDeg - CurrentDeg);
+		if (std::fabs(Delta) <= MaxStepDeg)
+		{
+			return NormalizeAngleDeg(TargetDeg);
+		}
+		return NormalizeAngleDeg(CurrentDeg + (Delta > 0.0f ? MaxStepDeg : -MaxStepDeg));
+	}
+
 	FGameSimulation::FGameSimulation(FServerNetwork& InNetwork)
 		: Network(InNetwork)
 	{
@@ -181,6 +198,30 @@ namespace IceBrawlerServer
 		if (Player->LatestInput.MoveRight > 1.0f) Player->LatestInput.MoveRight = 1.0f;
 		if (Player->LatestInput.MoveRight < -1.0f) Player->LatestInput.MoveRight = -1.0f;
 
+		// Buffer rising-edge action inputs so clicks just before landing or cooldown completion always feel crisp
+		const uint8_t CurBtn = Player->LatestInput.Buttons;
+		const uint8_t Rising = static_cast<uint8_t>(CurBtn & ~Player->PrevInputButtons);
+		const uint8_t Falling = static_cast<uint8_t>(~CurBtn & Player->PrevInputButtons);
+		Player->PrevInputButtons = CurBtn;
+
+		if ((Rising & IceBrawlerNet::BTN_Jump) != 0)   Player->JumpBufferEnd = CurrentTimeSec + Config.InputBufferSec;
+		if ((Rising & IceBrawlerNet::BTN_Punch) != 0)  Player->PunchBufferEnd = CurrentTimeSec + Config.InputBufferSec;
+		if ((Rising & IceBrawlerNet::BTN_Kick) != 0)   Player->KickBufferEnd = CurrentTimeSec + Config.InputBufferSec;
+		if ((Rising & IceBrawlerNet::BTN_Dodge) != 0)  Player->DodgeBufferEnd = CurrentTimeSec + Config.InputBufferSec;
+		if ((Rising & IceBrawlerNet::BTN_Defend) != 0 &&
+			CurrentTimeSec >= Player->DefendCooldownEnd &&
+			CurrentTimeSec >= Player->KnockdownEnd &&
+			CurrentTimeSec >= Player->DodgeActiveEnd)
+		{
+			Player->DefendStartTime = CurrentTimeSec;
+			Player->DefendActiveEnd = CurrentTimeSec + Config.DefendMaxHoldSec;
+		}
+		if ((Falling & IceBrawlerNet::BTN_Defend) != 0 && Player->DefendActiveEnd > CurrentTimeSec)
+		{
+			Player->DefendActiveEnd = CurrentTimeSec;
+			Player->DefendCooldownEnd = CurrentTimeSec + Config.DefendCooldownSec;
+		}
+
 		const uint32_t NowMs = static_cast<uint32_t>(CurrentTimeSec * 1000.0);
 		if (Ev.Header.TimestampMs > 0 && NowMs >= Ev.Header.TimestampMs && (NowMs - Ev.Header.TimestampMs) < 2000)
 		{
@@ -287,6 +328,7 @@ namespace IceBrawlerServer
 		MatchPhase = IceBrawlerNet::EMatchPhase::Playing;
 		PhaseTimerSec = IceBrawlerNet::ROUND_DURATION_SEC;
 		RoundEndDelayTimer = -1.0f;
+		BrokenRopesMask = 0;
 		ScheduledEvents.Clear();
 
 		uint8_t Index = 0;
@@ -310,15 +352,27 @@ namespace IceBrawlerServer
 			P->VelZ = 0.0f;
 			P->YawDeg = (AngleRad * 180.0f / PI_F) + 180.0f;
 			P->IsGrounded = true;
+			P->LastGroundedTime = CurrentTimeSec;
 			P->Health = Config.MaxHealth;
 			P->IsEliminated = false;
 			P->EliminationTime = 0.0;
 			P->InZeroHpFinalChance = false;
 			P->ActionState = IceBrawlerNet::EActionState::Idle;
+			P->PrevInputButtons = 0;
+			P->JumpBufferEnd = 0.0;
+			P->PunchBufferEnd = 0.0;
+			P->KickBufferEnd = 0.0;
+			P->DodgeBufferEnd = 0.0;
 			P->AttackCooldownEnd = CurrentTimeSec;
+			P->DefendStartTime = 0.0;
 			P->DefendCooldownEnd = CurrentTimeSec;
+			P->DefendActiveEnd = 0.0;
 			P->DodgeCooldownEnd = CurrentTimeSec;
+			P->DodgeActiveEnd = 0.0;
+			P->SprintChargeCooldownEnd = 0.0;
+			P->HitstunEnd = 0.0;
 			P->KnockdownEnd = 0.0;
+			P->ActionAnimEnd = 0.0;
 			++Index;
 		});
 
@@ -348,6 +402,14 @@ namespace IceBrawlerServer
 		});
 
 		ResolvePlayerCollisions(CurrentTimeSec);
+
+		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		{
+			if (P != nullptr && !P->IsEliminated)
+			{
+				ResolveArenaObstacleCollisions(P, CurrentTimeSec);
+			}
+		});
 
 		int ActiveCount = 0;
 		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
@@ -389,106 +451,157 @@ namespace IceBrawlerServer
 	void FGameSimulation::SimulatePlayerPhysics(FServerPlayer* P, float DeltaSec, double CurrentTimeSec)
 	{
 		const auto& In = P->LatestInput;
+		const FAnimalPhysicsProfile Prof = FServerPhysicsConfig::GetProfileForAnimal(P->Animal);
+
 		const bool IsKnockedDown = (CurrentTimeSec < P->KnockdownEnd);
 		const bool IsDodging = (CurrentTimeSec < P->DodgeActiveEnd);
-		const bool IsDefending = (CurrentTimeSec < P->DefendActiveEnd);
+		const bool IsHitstunned = (CurrentTimeSec < P->HitstunEnd);
+		const bool WantsDefendHold = (In.Buttons & IceBrawlerNet::BTN_Defend) != 0;
+		const bool IsDefending = !IsKnockedDown && !IsDodging && WantsDefendHold && (CurrentTimeSec < P->DefendActiveEnd);
+
+		if (WantsDefendHold && CurrentTimeSec >= P->DefendActiveEnd && P->DefendActiveEnd > P->DefendStartTime && CurrentTimeSec >= P->DefendCooldownEnd)
+		{
+			// Auto-trigger guard cooldown if max guard duration expired while held
+			P->DefendCooldownEnd = CurrentTimeSec + Config.DefendCooldownSec;
+		}
+
+		if (P->IsGrounded)
+		{
+			P->LastGroundedTime = CurrentTimeSec;
+		}
+
+		const float YawRad = In.ControlYawDeg * (PI_F / 180.0f);
+		const float FwdX = std::cos(YawRad);
+		const float FwdY = std::sin(YawRad);
+		const float RightX = -FwdY;
+		const float RightY = FwdX;
+
+		float WishX = FwdX * In.MoveForward + RightX * In.MoveRight;
+		float WishY = FwdY * In.MoveForward + RightY * In.MoveRight;
+		float WishLen = std::sqrt(WishX * WishX + WishY * WishY);
+		float WishDirX = 0.0f;
+		float WishDirY = 0.0f;
+		if (WishLen > 0.02f)
+		{
+			const float Inv = 1.0f / WishLen;
+			WishDirX = WishX * Inv;
+			WishDirY = WishY * Inv;
+			if (WishLen > 1.0f)
+			{
+				WishLen = 1.0f;
+			}
+		}
+
+		const bool WantsSprint = (In.Buttons & IceBrawlerNet::BTN_Sprint) != 0 && WishLen > 0.1f && !IsDefending && !IsKnockedDown;
+		const float MaxSpeed = (WantsSprint ? Config.SprintMaxSpeed : Config.WalkMaxSpeed) * Prof.SpeedScale * (IsDefending ? 0.48f : 1.0f);
+		const float TargetSpeed = MaxSpeed * WishLen;
 
 		if (!IsKnockedDown && !IsDodging)
 		{
-			const float YawRad = In.ControlYawDeg * (PI_F / 180.0f);
-			const float FwdX = std::cos(YawRad);
-			const float FwdY = std::sin(YawRad);
-			const float RightX = -FwdY;
-			const float RightY = FwdX;
-
-			float WishX = FwdX * In.MoveForward + RightX * In.MoveRight;
-			float WishY = FwdY * In.MoveForward + RightY * In.MoveRight;
-			const float WishLen = std::sqrt(WishX * WishX + WishY * WishY);
-			if (WishLen > 1.0f)
+			// Directional Quake-style wish-velocity projection so knockback spikes are preserved instead of clamped away
+			if (WishLen > 0.02f)
 			{
-				WishX /= WishLen;
-				WishY /= WishLen;
+				const float ControlScale = IsHitstunned ? 0.25f : 1.0f;
+				const float BaseAccel = (P->IsGrounded ? Config.GroundAccel : Config.AirControlAccel) * Prof.AccelScale * ControlScale;
+				const float ProjSpeed = P->VelX * WishDirX + P->VelY * WishDirY;
+				const float AddSpeed = TargetSpeed - ProjSpeed;
+				if (AddSpeed > 0.0f)
+				{
+					// Carve harder when counter-steering against current slide direction on ice
+					const float TurnBoost = (P->IsGrounded && ProjSpeed < -40.0f) ? Config.TurnBrakingBoost : 1.0f;
+					float AccelSpeed = BaseAccel * TurnBoost * DeltaSec;
+					if (AccelSpeed > AddSpeed)
+					{
+						AccelSpeed = AddSpeed;
+					}
+					P->VelX += WishDirX * AccelSpeed;
+					P->VelY += WishDirY * AccelSpeed;
+				}
+
+				// Smooth facing rotation (slower wide carving arcs during full-speed sprint)
+				const float TargetYaw = std::atan2(WishDirY, WishDirX) * (180.0f / PI_F);
+				const float TurnRate = WantsSprint ? 460.0f : 780.0f;
+				P->YawDeg = MoveTowardAngleDeg(P->YawDeg, TargetYaw, TurnRate * DeltaSec);
 			}
 
-			const bool WantsSprint = (In.Buttons & IceBrawlerNet::BTN_Sprint) != 0 && WishLen > 0.1f && !IsDefending;
-			const float MaxSpeed = WantsSprint ? Config.SprintMaxSpeed : Config.WalkMaxSpeed;
-			const float Accel = P->IsGrounded ? Config.GroundAccel : Config.AirControlAccel;
-
-			// Turning resistance on slippery ice
-			const float Speed2D = std::sqrt(P->VelX * P->VelX + P->VelY * P->VelY);
-			const float TurnScale = (Speed2D > 300.0f) ? Config.TurnResistanceFactor : 1.0f;
-
-			P->VelX += WishX * Accel * TurnScale * DeltaSec;
-			P->VelY += WishY * Accel * TurnScale * DeltaSec;
-
-			// Clamp horizontal speed only when accelerating under own power (preserve knockback spikes momentarily)
-			const float NewSpeed2D = std::sqrt(P->VelX * P->VelX + P->VelY * P->VelY);
-			if (NewSpeed2D > MaxSpeed && NewSpeed2D < Config.KnockdownThresholdSpeed)
+			// Jump with coyote time & buffered jump press
+			const bool CanCoyoteJump = P->IsGrounded || ((CurrentTimeSec - P->LastGroundedTime) <= Config.CoyoteTimeSec && P->VelZ <= 40.0f);
+			const bool WantsJump = (CurrentTimeSec <= P->JumpBufferEnd) || (P->IsGrounded && (In.Buttons & IceBrawlerNet::BTN_Jump) != 0);
+			if (CanCoyoteJump && WantsJump)
 			{
-				const float Scale = MaxSpeed / NewSpeed2D;
-				P->VelX *= Scale;
-				P->VelY *= Scale;
-			}
-
-			if (WishLen > 0.05f)
-			{
-				P->YawDeg = std::atan2(WishY, WishX) * (180.0f / PI_F);
-			}
-
-			// Jump
-			if (P->IsGrounded && (In.Buttons & IceBrawlerNet::BTN_Jump) != 0)
-			{
-				P->VelZ = Config.JumpVelocityZ;
+				P->JumpBufferEnd = 0.0;
+				P->LastGroundedTime = -10.0;
+				P->VelZ = Config.JumpVelocityZ * Prof.JumpScale;
 				P->IsGrounded = false;
 				P->ActionState = IceBrawlerNet::EActionState::Jump;
+				P->ActionAnimEnd = CurrentTimeSec + 0.18;
 			}
 
-			// Defend & Dodge
-			if ((In.Buttons & IceBrawlerNet::BTN_Defend) != 0 && CurrentTimeSec >= P->DefendCooldownEnd)
+			// Dodge dash (buffered, crisp burst + micro-hop over sweeps)
+			if ((CurrentTimeSec <= P->DodgeBufferEnd || (In.Buttons & IceBrawlerNet::BTN_Dodge) != 0) &&
+				CurrentTimeSec >= P->DodgeCooldownEnd && !IsHitstunned)
 			{
-				P->DefendActiveEnd = CurrentTimeSec + Config.DefendDurationSec;
-				P->DefendCooldownEnd = CurrentTimeSec + Config.DefendCooldownSec;
-				P->ActionState = IceBrawlerNet::EActionState::Defend;
-			}
-			else if ((In.Buttons & IceBrawlerNet::BTN_Dodge) != 0 && CurrentTimeSec >= P->DodgeCooldownEnd)
-			{
+				P->DodgeBufferEnd = 0.0;
 				P->DodgeActiveEnd = CurrentTimeSec + Config.DodgeDurationSec;
 				P->DodgeCooldownEnd = CurrentTimeSec + Config.DodgeCooldownSec;
-				const float DodgeDirX = (WishLen > 0.1f) ? WishX : std::cos(P->YawDeg * PI_F / 180.0f);
-				const float DodgeDirY = (WishLen > 0.1f) ? WishY : std::sin(P->YawDeg * PI_F / 180.0f);
-				P->VelX = DodgeDirX * Config.DodgeImpulseSpeed;
-				P->VelY = DodgeDirY * Config.DodgeImpulseSpeed;
+				const float DodgeDirX = (WishLen > 0.08f) ? WishDirX : std::cos(P->YawDeg * PI_F / 180.0f);
+				const float DodgeDirY = (WishLen > 0.08f) ? WishDirY : std::sin(P->YawDeg * PI_F / 180.0f);
+				P->YawDeg = std::atan2(DodgeDirY, DodgeDirX) * (180.0f / PI_F);
+				P->VelX = DodgeDirX * Config.DodgeImpulseSpeed * Prof.SpeedScale;
+				P->VelY = DodgeDirY * Config.DodgeImpulseSpeed * Prof.SpeedScale;
+				if (P->IsGrounded)
+				{
+					P->VelZ = std::fmax(P->VelZ, 165.0f);
+					P->IsGrounded = false;
+				}
 				P->ActionState = IceBrawlerNet::EActionState::Dodge;
+				P->ActionAnimEnd = P->DodgeActiveEnd;
 			}
-
-			// Punch & Kick (disallowed while sprinting!)
-			if (!WantsSprint && !IsDefending && CurrentTimeSec >= P->AttackCooldownEnd)
+			// Melee attacks (buffered, allowed out of walk/idle/air/sprint-cancel into lunge)
+			else if (!IsDefending && !IsHitstunned && CurrentTimeSec >= P->AttackCooldownEnd)
 			{
-				if ((In.Buttons & IceBrawlerNet::BTN_Punch) != 0)
+				const bool WantsKick = (CurrentTimeSec <= P->KickBufferEnd) || ((In.Buttons & IceBrawlerNet::BTN_Kick) != 0);
+				const bool WantsPunch = (CurrentTimeSec <= P->PunchBufferEnd) || ((In.Buttons & IceBrawlerNet::BTN_Punch) != 0);
+				if (WantsPunch || WantsKick)
 				{
-					PerformMeleeAttack(P, false, CurrentTimeSec);
-				}
-				else if ((In.Buttons & IceBrawlerNet::BTN_Kick) != 0)
-				{
-					PerformMeleeAttack(P, true, CurrentTimeSec);
+					// Aim toward active directional wish or current facing before strike lunge
+					if (WishLen > 0.12f)
+					{
+						P->YawDeg = std::atan2(WishDirY, WishDirX) * (180.0f / PI_F);
+					}
+					if (WantsKick)
+					{
+						P->KickBufferEnd = 0.0;
+						PerformMeleeAttack(P, true, CurrentTimeSec);
+					}
+					else
+					{
+						P->PunchBufferEnd = 0.0;
+						PerformMeleeAttack(P, false, CurrentTimeSec);
+					}
 				}
 			}
 
-			if (CurrentTimeSec >= P->ActionAnimEnd && !IsDefending)
+			const float PostSpeed2D = std::sqrt(P->VelX * P->VelX + P->VelY * P->VelY);
+			if (IsDefending)
+			{
+				P->ActionState = IceBrawlerNet::EActionState::Defend;
+			}
+			else if (CurrentTimeSec >= P->ActionAnimEnd)
 			{
 				if (!P->IsGrounded)
 				{
-					P->ActionState = (P->VelZ < -100.0f) ? IceBrawlerNet::EActionState::Fall : IceBrawlerNet::EActionState::Jump;
+					P->ActionState = (P->VelZ < -90.0f) ? IceBrawlerNet::EActionState::Fall : IceBrawlerNet::EActionState::Jump;
 				}
-				else if (WantsSprint)
+				else if (WantsSprint && PostSpeed2D > Config.WalkMaxSpeed * Prof.SpeedScale * 0.85f)
 				{
 					P->ActionState = IceBrawlerNet::EActionState::Sprint;
 				}
-				else if (NewSpeed2D > 260.0f)
+				else if (PostSpeed2D > 270.0f)
 				{
 					P->ActionState = IceBrawlerNet::EActionState::Run;
 				}
-				else if (NewSpeed2D > 25.0f)
+				else if (PostSpeed2D > 28.0f)
 				{
 					P->ActionState = IceBrawlerNet::EActionState::Walk;
 				}
@@ -499,27 +612,53 @@ namespace IceBrawlerServer
 			}
 		}
 
-		// Apply slippery ice ground friction
+		// Exponential ice surface friction or gravity
 		if (P->IsGrounded)
 		{
-			const float FrictionFactor = std::fmax(0.0f, 1.0f - Config.IceGroundFriction * DeltaSec);
+			float EffFriction = Config.IceGroundFriction;
+			if (IsKnockedDown || IsHitstunned)
+			{
+				// Knocked bodies skid impressively across slick ice
+				EffFriction *= 0.62f;
+			}
+			else if (IsDefending)
+			{
+				// Planted guard digs claws into the snow
+				EffFriction *= 2.25f;
+			}
+			else if (WishLen < 0.05f && !IsDodging)
+			{
+				// Subtle boot dig-in when intentionally stopping so idle doesn't drift forever
+				EffFriction *= 1.45f;
+			}
+			const float FrictionFactor = std::exp(-EffFriction * DeltaSec);
 			P->VelX *= FrictionFactor;
 			P->VelY *= FrictionFactor;
+			if (WishLen < 0.05f && !IsHitstunned && !IsKnockedDown && !IsDodging && (P->VelX * P->VelX + P->VelY * P->VelY) < 64.0f)
+			{
+				P->VelX = 0.0f;
+				P->VelY = 0.0f;
+			}
 		}
 		else
 		{
+			const float AirDrag = std::exp(-0.28f * DeltaSec);
+			P->VelX *= AirDrag;
+			P->VelY *= AirDrag;
 			P->VelZ += Config.GravityZ * DeltaSec;
 		}
 
-		// Integrate position
+		// Integrate position & guard against passing through the cliff wall below deck
+		const float PrevZ = P->PosZ;
 		P->PosX += P->VelX * DeltaSec;
 		P->PosY += P->VelY * DeltaSec;
 		P->PosZ += P->VelZ * DeltaSec;
 
+		ResolveArenaObstacleCollisions(P, CurrentTimeSec);
+
 		const float DistFromCenter = std::sqrt(P->PosX * P->PosX + P->PosY * P->PosY);
 
-		// Iceberg floor support inside ARENA_RADIUS_CM
-		if (DistFromCenter <= IceBrawlerNet::ARENA_RADIUS_CM)
+		if (DistFromCenter <= IceBrawlerNet::ARENA_RADIUS_CM && PrevZ >= 62.0f)
 		{
 			if (P->PosZ <= 92.0f && P->VelZ <= 0.0f)
 			{
@@ -528,20 +667,275 @@ namespace IceBrawlerServer
 				P->IsGrounded = true;
 			}
 		}
-		else
+		else if (DistFromCenter > IceBrawlerNet::ARENA_RADIUS_CM)
 		{
-			// Outside iceberg rim: begin falling
+			// Outside iceberg rim: begin falling off the edge
 			P->IsGrounded = false;
-			if (!IsKnockedDown)
+			if (!IsKnockedDown && !IsDodging)
 			{
-				P->ActionState = IceBrawlerNet::EActionState::Fall;
+				P->ActionState = (P->VelZ > 60.0f) ? IceBrawlerNet::EActionState::Jump : IceBrawlerNet::EActionState::Fall;
 			}
 		}
 
-		// Elimination boundary (falling into sea)
+		// Solid icy cliff wall collision when already fallen below top deck (never snap back up to Z=92!)
+		const float CliffWallRadius = IceBrawlerNet::ARENA_RADIUS_CM + IceBrawlerNet::PLAYER_CAPSULE_RADIUS_CM * 0.65f;
+		if (P->PosZ < 62.0f && DistFromCenter < CliffWallRadius && DistFromCenter > 0.001f)
+		{
+			const float Nx = P->PosX / DistFromCenter;
+			const float Ny = P->PosY / DistFromCenter;
+			P->PosX = Nx * CliffWallRadius;
+			P->PosY = Ny * CliffWallRadius;
+			const float RadialVn = P->VelX * Nx + P->VelY * Ny;
+			if (RadialVn < 0.0f)
+			{
+				// Deflect/scrape off the icy cliff face smoothly instead of tunneling inside
+				P->VelX -= 1.25f * RadialVn * Nx;
+				P->VelY -= 1.25f * RadialVn * Ny;
+			}
+		}
+
+		// Elimination boundary (falling into the Antarctic sea)
 		if (DistFromCenter >= IceBrawlerNet::ELIMINATION_RADIUS_CM || P->PosZ <= IceBrawlerNet::ELIMINATION_Z_CM)
 		{
 			EliminatePlayer(P, CurrentTimeSec);
+		}
+	}
+
+	static float CollideVerticalCylinder(
+		FServerPlayer* P,
+		float Cx,
+		float Cy,
+		float ObsRadius,
+		float MaxFootZ,
+		float Restitution,
+		float MinBounceSpeed,
+		float* OutNx = nullptr,
+		float* OutNy = nullptr)
+	{
+		const float FootZ = P->PosZ - 92.0f;
+		if (FootZ > MaxFootZ || P->PosZ < -60.0f)
+		{
+			return -1.0f;
+		}
+		const float MinDist = ObsRadius + IceBrawlerNet::PLAYER_CAPSULE_RADIUS_CM;
+		const float Dx = P->PosX - Cx;
+		const float Dy = P->PosY - Cy;
+		const float DistSq = Dx * Dx + Dy * Dy;
+		if (DistSq >= MinDist * MinDist)
+		{
+			return -1.0f;
+		}
+		const float Dist = std::sqrt(DistSq);
+		const float Nx = (Dist > 0.001f) ? (Dx / Dist) : (P->PosX / std::fmax(1.0f, std::sqrt(P->PosX * P->PosX + P->PosY * P->PosY)));
+		const float Ny = (Dist > 0.001f) ? (Dy / Dist) : (P->PosY / std::fmax(1.0f, std::sqrt(P->PosX * P->PosX + P->PosY * P->PosY)));
+		P->PosX = Cx + Nx * MinDist;
+		P->PosY = Cy + Ny * MinDist;
+		if (OutNx) *OutNx = Nx;
+		if (OutNy) *OutNy = Ny;
+
+		const float Vn = P->VelX * Nx + P->VelY * Ny;
+		const float ImpactSpeed = (Vn < 0.0f) ? -Vn : 0.0f;
+		if (Vn < 0.0f)
+		{
+			P->VelX -= (1.0f + Restitution) * Vn * Nx;
+			P->VelY -= (1.0f + Restitution) * Vn * Ny;
+			if (MinBounceSpeed > 0.0f && ImpactSpeed > 75.0f)
+			{
+				const float PostVn = P->VelX * Nx + P->VelY * Ny;
+				if (PostVn < MinBounceSpeed)
+				{
+					P->VelX += (MinBounceSpeed - PostVn) * Nx;
+					P->VelY += (MinBounceSpeed - PostVn) * Ny;
+				}
+			}
+		}
+		return ImpactSpeed;
+	}
+
+	static bool TestAndCollideRopeSpan(
+		FServerPlayer* P,
+		float Ax,
+		float Ay,
+		float Bx,
+		float By,
+		float HalfThick,
+		float MaxFootZ,
+		bool bShouldBreak,
+		float Restitution,
+		float MinBounceSpeed)
+	{
+		const float FootZ = P->PosZ - 92.0f;
+		if (FootZ > MaxFootZ || P->PosZ < 20.0f)
+		{
+			return false;
+		}
+		const float AbX = Bx - Ax;
+		const float AbY = By - Ay;
+		const float AbLenSq = AbX * AbX + AbY * AbY;
+		if (AbLenSq < 0.001f)
+		{
+			return false;
+		}
+		float T = ((P->PosX - Ax) * AbX + (P->PosY - Ay) * AbY) / AbLenSq;
+		if (T < 0.0f) T = 0.0f;
+		if (T > 1.0f) T = 1.0f;
+		const float Cx = Ax + AbX * T;
+		const float Cy = Ay + AbY * T;
+
+		const float MinDist = HalfThick + IceBrawlerNet::PLAYER_CAPSULE_RADIUS_CM;
+		const float Dx = P->PosX - Cx;
+		const float Dy = P->PosY - Cy;
+		const float DistSq = Dx * Dx + Dy * Dy;
+		if (DistSq >= MinDist * MinDist)
+		{
+			return false;
+		}
+		const float Dist = std::sqrt(DistSq);
+		const float Nx = (Dist > 0.001f) ? (Dx / Dist) : (-Cx / std::fmax(1.0f, std::sqrt(Cx * Cx + Cy * Cy)));
+		const float Ny = (Dist > 0.001f) ? (Dy / Dist) : (-Cy / std::fmax(1.0f, std::sqrt(Cx * Cx + Cy * Cy)));
+		const float Vn = P->VelX * Nx + P->VelY * Ny;
+		const float ApproachSpeed = (Vn < 0.0f) ? -Vn : 0.0f;
+		const float Speed2D = std::sqrt(P->VelX * P->VelX + P->VelY * P->VelY);
+
+		if (bShouldBreak &&
+			(Speed2D >= 360.0f || ApproachSpeed >= 210.0f ||
+			 P->ActionState == IceBrawlerNet::EActionState::Sprint ||
+			 P->ActionState == IceBrawlerNet::EActionState::Dodge ||
+			 P->ActionState == IceBrawlerNet::EActionState::Knockdown))
+		{
+			// Snap! High-momentum runner/dodger bursts straight through the safety rope
+			P->VelX *= 0.72f;
+			P->VelY *= 0.72f;
+			return true;
+		}
+
+		// Slow walk against intact rope: taut elastic bounce back inside
+		P->PosX = Cx + Nx * MinDist;
+		P->PosY = Cy + Ny * MinDist;
+		if (Vn < 0.0f)
+		{
+			P->VelX -= (1.0f + Restitution) * Vn * Nx;
+			P->VelY -= (1.0f + Restitution) * Vn * Ny;
+			if (ApproachSpeed > 60.0f)
+			{
+				const float PostVn = P->VelX * Nx + P->VelY * Ny;
+				if (PostVn < MinBounceSpeed)
+				{
+					P->VelX += (MinBounceSpeed - PostVn) * Nx;
+					P->VelY += (MinBounceSpeed - PostVn) * Ny;
+				}
+			}
+		}
+		return false;
+	}
+
+	void FGameSimulation::ResolveArenaObstacleCollisions(FServerPlayer* P, double CurrentTimeSec)
+	{
+		if (P == nullptr || P->IsEliminated)
+		{
+			return;
+		}
+
+		// 1. 4 Sculpted Rim Glacial Peaks (solid non-passable walls + snappy elastic bump & bounce!)
+		struct FGlacialPeakSpec { float Deg; float Dist; float Height; float BaseWidth; };
+		static const FGlacialPeakSpec Peaks[4] = {
+			{  42.0f, 1560.0f, 460.0f, 235.0f },
+			{  68.0f, 1590.0f, 640.0f, 275.0f },
+			{  96.0f, 1550.0f, 480.0f, 245.0f },
+			{ 132.0f, 1540.0f, 380.0f, 205.0f },
+		};
+		const float FootZ = std::fmax(0.0f, P->PosZ - 92.0f);
+		for (const auto& Peak : Peaks)
+		{
+			const float Rad = Peak.Deg * (PI_F / 180.0f);
+			const float Taper = std::fmax(0.28f, 1.0f - (FootZ / Peak.Height) * 0.72f);
+			float HitNx = 0.0f, HitNy = 0.0f;
+			const float ImpactVn = CollideVerticalCylinder(
+				P,
+				std::cos(Rad) * Peak.Dist,
+				std::sin(Rad) * Peak.Dist,
+				Peak.BaseWidth * Taper,
+				Peak.Height,
+				0.80f,
+				340.0f,
+				&HitNx,
+				&HitNy);
+
+			if (ImpactVn > 190.0f && CurrentTimeSec >= P->ObstacleBounceCooldownEnd)
+			{
+				P->ObstacleBounceCooldownEnd = CurrentTimeSec + 0.26;
+				if (ImpactVn > 280.0f)
+				{
+					P->VelZ = std::fmax(P->VelZ, 125.0f);
+					P->IsGrounded = false;
+					P->HitstunEnd = std::fmax(P->HitstunEnd, CurrentTimeSec + 0.16);
+				}
+				IceBrawlerNet::FCombatEventPayload BounceEv{};
+				BounceEv.AttackerId = P->PlayerId;
+				BounceEv.VictimId = 0;
+				BounceEv.EventKind = 8; // ObstacleBounce
+				BounceEv.DamageDealt = static_cast<uint8_t>(std::fmin(255.0f, ImpactVn * 0.25f));
+				Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &BounceEv, sizeof(BounceEv));
+			}
+		}
+
+		// 2. 6 Arctic Brazier Torches ("candles") at radius 1320 cm
+		static const float TorchDegs[6] = { -65.0f, -20.0f, 25.0f, 70.0f, 120.0f, 200.0f };
+		for (float Deg : TorchDegs)
+		{
+			const float Rad = Deg * (PI_F / 180.0f);
+			const float ImpactVn = CollideVerticalCylinder(P, std::cos(Rad) * 1320.0f, std::sin(Rad) * 1320.0f, 26.0f, 215.0f, 0.62f, 210.0f);
+			if (ImpactVn > 240.0f && CurrentTimeSec >= P->ObstacleBounceCooldownEnd)
+			{
+				P->ObstacleBounceCooldownEnd = CurrentTimeSec + 0.26;
+				IceBrawlerNet::FCombatEventPayload BounceEv{P->PlayerId, 0, 8, 25};
+				Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &BounceEv, sizeof(BounceEv));
+			}
+		}
+
+		// 3. 3 Nordic Banner Poles at radius 1365 cm
+		static const float BannerDegs[3] = { 52.0f, 84.0f, 112.0f };
+		for (float Deg : BannerDegs)
+		{
+			const float Rad = Deg * (PI_F / 180.0f);
+			CollideVerticalCylinder(P, std::cos(Rad) * 1365.0f, std::sin(Rad) * 1365.0f, 20.0f, 340.0f, 0.55f, 190.0f);
+		}
+
+		// 4. 2 Safety Rope Barrier Arcs (6 wooden posts + 4 breakable horizontal rope spans!)
+		static const float RopeArcs[2][3] = {
+			{ 140.0f, 158.0f, 176.0f },
+			{ 222.0f, 240.0f, 258.0f },
+		};
+		for (int a = 0; a < 2; ++a)
+		{
+			float Px[3]{};
+			float Py[3]{};
+			for (int k = 0; k < 3; ++k)
+			{
+				const float Rad = RopeArcs[a][k] * (PI_F / 180.0f);
+				Px[k] = std::cos(Rad) * 1335.0f;
+				Py[k] = std::sin(Rad) * 1335.0f;
+				CollideVerticalCylinder(P, Px[k], Py[k], 20.0f, 145.0f, 0.58f, 200.0f);
+			}
+			for (int k = 0; k < 2; ++k)
+			{
+				const uint8_t SpanIdx = static_cast<uint8_t>(a * 2 + k);
+				const uint8_t Bit = static_cast<uint8_t>(1 << SpanIdx);
+				if ((BrokenRopesMask & Bit) != 0)
+				{
+					continue;
+				}
+				if (TestAndCollideRopeSpan(P, Px[k], Py[k], Px[k + 1], Py[k + 1], 12.0f, 96.0f, true, 0.78f, 220.0f))
+				{
+					BrokenRopesMask |= Bit;
+					IceBrawlerNet::FCombatEventPayload RopeEv{};
+					RopeEv.AttackerId = P->PlayerId;
+					RopeEv.VictimId = SpanIdx;
+					RopeEv.EventKind = 7; // RopeBroken
+					RopeEv.DamageDealt = BrokenRopesMask;
+					Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &RopeEv, sizeof(RopeEv));
+				}
+			}
 		}
 	}
 
@@ -563,7 +957,12 @@ namespace IceBrawlerServer
 			{
 				FServerPlayer* A = List[i];
 				FServerPlayer* B = List[j];
-				if (std::fabs(A->PosZ - B->PosZ) > 140.0f)
+				if (std::fabs(A->PosZ - B->PosZ) > 135.0f)
+				{
+					continue;
+				}
+				// Active dodge phase passes cleanly through other brawlers
+				if (CurrentTimeSec < A->DodgeActiveEnd || CurrentTimeSec < B->DodgeActiveEnd)
 				{
 					continue;
 				}
@@ -576,43 +975,77 @@ namespace IceBrawlerServer
 					continue;
 				}
 
+				const FAnimalPhysicsProfile ProfA = FServerPhysicsConfig::GetProfileForAnimal(A->Animal);
+				const FAnimalPhysicsProfile ProfB = FServerPhysicsConfig::GetProfileForAnimal(B->Animal);
+				const float InvMassA = 1.0f / ProfA.Mass;
+				const float InvMassB = 1.0f / ProfB.Mass;
+				const float InvMassSum = InvMassA + InvMassB;
+
 				const float Nx = Dx / Dist;
 				const float Ny = Dy / Dist;
-				const float Overlap = (MinDist - Dist) * 0.5f;
-				A->PosX -= Nx * Overlap;
-				A->PosY -= Ny * Overlap;
-				B->PosX += Nx * Overlap;
-				B->PosY += Ny * Overlap;
+				const float Overlap = (MinDist - Dist);
+				A->PosX -= Nx * Overlap * (InvMassA / InvMassSum);
+				A->PosY -= Ny * Overlap * (InvMassA / InvMassSum);
+				B->PosX += Nx * Overlap * (InvMassB / InvMassSum);
+				B->PosY += Ny * Overlap * (InvMassB / InvMassSum);
 
-				const bool ASprinting = (A->ActionState == IceBrawlerNet::EActionState::Sprint);
-				const bool BSprinting = (B->ActionState == IceBrawlerNet::EActionState::Sprint);
+				const float RelVx = B->VelX - A->VelX;
+				const float RelVy = B->VelY - A->VelY;
+				const float RelVn = RelVx * Nx + RelVy * Ny;
 
-				if (ASprinting && BSprinting)
+				const bool ACanCharge = (A->ActionState == IceBrawlerNet::EActionState::Sprint) && (CurrentTimeSec >= A->SprintChargeCooldownEnd);
+				const bool BCanCharge = (B->ActionState == IceBrawlerNet::EActionState::Sprint) && (CurrentTimeSec >= B->SprintChargeCooldownEnd);
+
+				if (ACanCharge && BCanCharge)
 				{
-					// Scenario B: Symmetric opposing knockback
-					ApplyKnockbackAndCheckKnockdown(A, -Nx, -Ny, Config.SprintCollisionKnockback * 0.85f, CurrentTimeSec);
-					ApplyKnockbackAndCheckKnockdown(B, Nx, Ny, Config.SprintCollisionKnockback * 0.85f, CurrentTimeSec);
+					// Head-on sprint clash! Symmetric shockwave scaled by opposing masses
+					A->SprintChargeCooldownEnd = CurrentTimeSec + Config.SprintChargeCooldownSec;
+					B->SprintChargeCooldownEnd = CurrentTimeSec + Config.SprintChargeCooldownSec;
+					const float ImpA = Config.SprintCollisionKnockback * 0.85f * (ProfB.PowerScale / ProfA.Mass);
+					const float ImpB = Config.SprintCollisionKnockback * 0.85f * (ProfA.PowerScale / ProfB.Mass);
+					ApplyKnockbackAndCheckKnockdown(A, -Nx, -Ny, ImpA, ImpA * 0.28f, CurrentTimeSec);
+					ApplyKnockbackAndCheckKnockdown(B, Nx, Ny, ImpB, ImpB * 0.28f, CurrentTimeSec);
+
+					IceBrawlerNet::FCombatEventPayload ClashEv{A->PlayerId, B->PlayerId, 3, 6};
+					Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &ClashEv, sizeof(ClashEv));
 				}
-				else if (ASprinting && !BSprinting)
+				else if (ACanCharge && (A->VelX * Nx + A->VelY * Ny) > 220.0f)
 				{
-					// Scenario A: A knocks back B, A retains partial momentum
-					ApplyKnockbackAndCheckKnockdown(B, Nx, Ny, Config.SprintCollisionKnockback, CurrentTimeSec);
+					A->SprintChargeCooldownEnd = CurrentTimeSec + Config.SprintChargeCooldownSec;
+					const bool BDef = (CurrentTimeSec < B->DefendActiveEnd) && ((B->LatestInput.Buttons & IceBrawlerNet::BTN_Defend) != 0);
+					const float HpScale = 0.85f + 0.65f * (1.0f - static_cast<float>(B->Health) / 100.0f);
+					float Imp = Config.SprintCollisionKnockback * (ProfA.PowerScale / ProfB.Mass) * HpScale;
+					if (BDef) Imp *= Config.DefendKnockbackScale * 1.4f;
+					ApplyKnockbackAndCheckKnockdown(B, Nx, Ny, Imp, BDef ? 90.0f : Imp * 0.30f, CurrentTimeSec);
 					A->VelX *= Config.SprintSelfMomentumKeep;
 					A->VelY *= Config.SprintSelfMomentumKeep;
+
+					IceBrawlerNet::FCombatEventPayload TackleEv{A->PlayerId, B->PlayerId, static_cast<uint8_t>(BDef ? 6 : 3), static_cast<uint8_t>(BDef ? 2 : 5)};
+					Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &TackleEv, sizeof(TackleEv));
 				}
-				else if (BSprinting && !ASprinting)
+				else if (BCanCharge && (B->VelX * -Nx + B->VelY * -Ny) > 220.0f)
 				{
-					ApplyKnockbackAndCheckKnockdown(A, -Nx, -Ny, Config.SprintCollisionKnockback, CurrentTimeSec);
+					B->SprintChargeCooldownEnd = CurrentTimeSec + Config.SprintChargeCooldownSec;
+					const bool ADef = (CurrentTimeSec < A->DefendActiveEnd) && ((A->LatestInput.Buttons & IceBrawlerNet::BTN_Defend) != 0);
+					const float HpScale = 0.85f + 0.65f * (1.0f - static_cast<float>(A->Health) / 100.0f);
+					float Imp = Config.SprintCollisionKnockback * (ProfB.PowerScale / ProfA.Mass) * HpScale;
+					if (ADef) Imp *= Config.DefendKnockbackScale * 1.4f;
+					ApplyKnockbackAndCheckKnockdown(A, -Nx, -Ny, Imp, ADef ? 90.0f : Imp * 0.30f, CurrentTimeSec);
 					B->VelX *= Config.SprintSelfMomentumKeep;
 					B->VelY *= Config.SprintSelfMomentumKeep;
+
+					IceBrawlerNet::FCombatEventPayload TackleEv{B->PlayerId, A->PlayerId, static_cast<uint8_t>(ADef ? 6 : 3), static_cast<uint8_t>(ADef ? 2 : 5)};
+					Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &TackleEv, sizeof(TackleEv));
 				}
-				else
+				else if (RelVn < 0.0f)
 				{
-					// Gentle elastic bump
-					A->VelX -= Nx * 120.0f;
-					A->VelY -= Ny * 120.0f;
-					B->VelX += Nx * 120.0f;
-					B->VelY += Ny * 120.0f;
+					// Proper mass-weighted rigid-body impulse when moving together (zero infinite stacking!)
+					const float Restitution = 0.38f;
+					const float J = -(1.0f + Restitution) * RelVn / InvMassSum;
+					A->VelX -= J * InvMassA * Nx;
+					A->VelY -= J * InvMassA * Ny;
+					B->VelX += J * InvMassB * Nx;
+					B->VelY += J * InvMassB * Ny;
 				}
 			}
 		}
@@ -620,13 +1053,26 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::PerformMeleeAttack(FServerPlayer* Attacker, bool IsKick, double CurrentTimeSec)
 	{
+		const FAnimalPhysicsProfile ProfA = FServerPhysicsConfig::GetProfileForAnimal(Attacker->Animal);
 		Attacker->AttackCooldownEnd = CurrentTimeSec + Config.AttackCooldownSec;
-		Attacker->ActionAnimEnd = CurrentTimeSec + 0.30;
+		Attacker->ActionAnimEnd = CurrentTimeSec + (IsKick ? 0.36 : 0.28);
 		Attacker->ActionState = IsKick ? IceBrawlerNet::EActionState::Kick : IceBrawlerNet::EActionState::Punch;
 
 		const float YawRad = Attacker->YawDeg * (PI_F / 180.0f);
 		const float FwdX = std::cos(YawRad);
 		const float FwdY = std::sin(YawRad);
+
+		// Forward combat step lunge so strikes feel weighty and reach across the ice
+		const float Lunge = (IsKick ? Config.KickLungeSpeed : Config.PunchLungeSpeed) * ProfA.PowerScale;
+		const float ForwardVel = Attacker->VelX * FwdX + Attacker->VelY * FwdY;
+		if (ForwardVel < Lunge)
+		{
+			const float Add = Lunge - ForwardVel;
+			Attacker->VelX += FwdX * Add;
+			Attacker->VelY += FwdY * Add;
+		}
+
+		const float EffectiveRange = Config.AttackRangeCm + ProfA.RangeBonusCm;
 
 		Network.GetPlayerList().ForEach([&](FServerPlayer* Victim)
 		{
@@ -636,13 +1082,17 @@ namespace IceBrawlerServer
 			}
 			if (CurrentTimeSec < Victim->DodgeActiveEnd)
 			{
-				return; // Dodged!
+				return; // Dodged cleanly!
+			}
+			if (std::fabs(Victim->PosZ - Attacker->PosZ) > 130.0f)
+			{
+				return;
 			}
 
 			const float Dx = Victim->PosX - Attacker->PosX;
 			const float Dy = Victim->PosY - Attacker->PosY;
 			const float Dist = std::sqrt(Dx * Dx + Dy * Dy);
-			if (Dist > Config.AttackRangeCm || Dist < 0.001f)
+			if (Dist > EffectiveRange || Dist < 0.001f)
 			{
 				return;
 			}
@@ -655,13 +1105,29 @@ namespace IceBrawlerServer
 				return;
 			}
 
-			const bool Defending = (CurrentTimeSec < Victim->DefendActiveEnd);
+			const FAnimalPhysicsProfile ProfV = FServerPhysicsConfig::GetProfileForAnimal(Victim->Animal);
+			const bool Defending = ((Victim->LatestInput.Buttons & IceBrawlerNet::BTN_Defend) != 0) && (CurrentTimeSec < Victim->DefendActiveEnd);
+			const bool Parried = Defending && ((CurrentTimeSec - Victim->DefendStartTime) <= Config.ParryWindowSec);
+
+			if (Parried)
+			{
+				// Perfect timed parry deflects momentum back onto the attacker!
+				ApplyKnockbackAndCheckKnockdown(Attacker, -DirX, -DirY, 540.0f / ProfA.Mass, 140.0f, CurrentTimeSec);
+				IceBrawlerNet::FCombatEventPayload ParryEv{Attacker->PlayerId, Victim->PlayerId, 6, 0};
+				Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &ParryEv, sizeof(ParryEv));
+				return;
+			}
+
 			uint8_t Dmg = IsKick ? Config.KickDamage : Config.PunchDamage;
-			float Impulse = IsKick ? Config.KickKnockback : Config.PunchKnockback;
+			const float HpScale = 0.85f + 0.65f * (1.0f - static_cast<float>(Victim->Health) / 100.0f);
+			float Impulse = (IsKick ? Config.KickKnockback : Config.PunchKnockback) * (ProfA.PowerScale / ProfV.Mass) * HpScale;
+			float UpPopZ = IsKick ? (Impulse * 0.28f) : (Impulse * 0.14f);
+
 			if (Defending)
 			{
 				Dmg = static_cast<uint8_t>(std::fmax(1.0f, static_cast<float>(Dmg) * Config.DefendDamageScale));
 				Impulse *= Config.DefendKnockbackScale;
+				UpPopZ = 0.0f;
 			}
 
 			if (Victim->Health > Dmg)
@@ -679,7 +1145,7 @@ namespace IceBrawlerServer
 				}
 			}
 
-			ApplyKnockbackAndCheckKnockdown(Victim, DirX, DirY, Impulse, CurrentTimeSec);
+			ApplyKnockbackAndCheckKnockdown(Victim, DirX, DirY, Impulse, UpPopZ, CurrentTimeSec);
 
 			IceBrawlerNet::FCombatEventPayload CombatEv{};
 			CombatEv.AttackerId = Attacker->PlayerId;
@@ -690,10 +1156,18 @@ namespace IceBrawlerServer
 		});
 	}
 
-	void FGameSimulation::ApplyKnockbackAndCheckKnockdown(FServerPlayer* Target, float DirX, float DirY, float Impulse, double CurrentTimeSec)
+	void FGameSimulation::ApplyKnockbackAndCheckKnockdown(FServerPlayer* Target, float DirX, float DirY, float Impulse, float UpwardPopZ, double CurrentTimeSec)
 	{
 		Target->VelX += DirX * Impulse;
 		Target->VelY += DirY * Impulse;
+		Target->HitstunEnd = std::fmax(Target->HitstunEnd, CurrentTimeSec + Config.HitstunDurationSec);
+
+		if (UpwardPopZ > 60.0f)
+		{
+			Target->VelZ = std::fmax(Target->VelZ, UpwardPopZ);
+			Target->IsGrounded = false;
+		}
+
 		if (Impulse >= Config.KnockdownThresholdSpeed && CurrentTimeSec >= Target->KnockdownEnd)
 		{
 			Target->KnockdownEnd = CurrentTimeSec + Config.KnockdownDurationSec;

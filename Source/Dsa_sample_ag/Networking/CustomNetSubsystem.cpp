@@ -143,6 +143,7 @@ bool UCustomNetSubsystem::ConnectToServer(const FString& ServerIp, const FString
 
 	bConnected = true;
 	LastSnapshotServerTick = 0;
+	LatestSnapshotRecvTimeSec = FPlatformTime::Seconds();
 	SnapshotHistory.Clear();
 	TcpRecvBuffer.Clear();
 
@@ -326,9 +327,11 @@ void UCustomNetSubsystem::PollUdp()
 			{
 				if (Snap.ServerTick > LastSnapshotServerTick)
 				{
+					const double NowSec = FPlatformTime::Seconds();
 					LastSnapshotServerTick = Snap.ServerTick;
+					LatestSnapshotRecvTimeSec = NowSec;
 					LatestWorldSnapshot = Snap;
-					SnapshotHistory.OverwriteEnqueue(Snap);
+					SnapshotHistory.OverwriteEnqueue({NowSec, Snap});
 
 					CurrentPhase = static_cast<EGameMatchPhase>(Snap.MatchPhase);
 					CurrentRound = Snap.CurrentRound;
@@ -524,15 +527,102 @@ void UCustomNetSubsystem::SendGameplayInput(float MoveForward, float MoveRight, 
 #endif
 }
 
-bool UCustomNetSubsystem::GetInterpolatedSnapshot(uint32 PlayerId, IceBrawlerNet::FPlayerSnapshot& OutState) const
+static const IceBrawlerNet::FPlayerSnapshot* FindPlayerInSnap(const IceBrawlerNet::FWorldSnapshotPayload& Snap, uint32 PlayerId)
 {
-	for (uint8 i = 0; i < LatestWorldSnapshot.PlayerCount && i < IceBrawlerNet::MAX_PLAYERS; ++i)
+	for (uint8 i = 0; i < Snap.PlayerCount && i < IceBrawlerNet::MAX_PLAYERS; ++i)
 	{
-		if (LatestWorldSnapshot.Players[i].PlayerId == PlayerId)
+		if (Snap.Players[i].PlayerId == PlayerId)
 		{
-			OutState = LatestWorldSnapshot.Players[i];
-			return true;
+			return &Snap.Players[i];
 		}
 	}
-	return false;
+	return nullptr;
+}
+
+bool UCustomNetSubsystem::GetInterpolatedSnapshot(uint32 PlayerId, IceBrawlerNet::FPlayerSnapshot& OutState) const
+{
+	const IceBrawlerNet::FPlayerSnapshot* LatestP = FindPlayerInSnap(LatestWorldSnapshot, PlayerId);
+	if (LatestP == nullptr)
+	{
+		return false;
+	}
+
+	const double NowSec = FPlatformTime::Seconds();
+
+	// Local player: minimal-latency bounded velocity dead-reckoning for snappy movement response
+	if (PlayerId == LocalPlayerId)
+	{
+		OutState = *LatestP;
+		const float ExtraDt = static_cast<float>(FMath::Clamp(NowSec - LatestSnapshotRecvTimeSec, 0.0, 0.025));
+		OutState.PosX += OutState.VelX * ExtraDt;
+		OutState.PosY += OutState.VelY * ExtraDt;
+		if (FMath::Abs(OutState.VelZ) > 5.0f)
+		{
+			OutState.PosZ += OutState.VelZ * ExtraDt;
+		}
+		return true;
+	}
+
+	// Remote players: 35ms buffered Hermite spline interpolation using SnapshotHistory ring buffer
+	const size_t HistCount = SnapshotHistory.Size();
+	if (HistCount >= 2)
+	{
+		const double RenderTime = NowSec - 0.035;
+		const FTimestampedSnapshot* Older = nullptr;
+		const FTimestampedSnapshot* Newer = nullptr;
+
+		for (size_t i = 0; i + 1 < HistCount; ++i)
+		{
+			const FTimestampedSnapshot* S0 = SnapshotHistory.At(i);
+			const FTimestampedSnapshot* S1 = SnapshotHistory.At(i + 1);
+			if (S0 != nullptr && S1 != nullptr && RenderTime >= S0->RecvTimeSec && RenderTime <= S1->RecvTimeSec)
+			{
+				Older = S0;
+				Newer = S1;
+				break;
+			}
+		}
+
+		if (Older != nullptr && Newer != nullptr)
+		{
+			const IceBrawlerNet::FPlayerSnapshot* P0 = FindPlayerInSnap(Older->Payload, PlayerId);
+			const IceBrawlerNet::FPlayerSnapshot* P1 = FindPlayerInSnap(Newer->Payload, PlayerId);
+			if (P0 != nullptr && P1 != nullptr)
+			{
+				const double Span = FMath::Max(0.001, Newer->RecvTimeSec - Older->RecvTimeSec);
+				const float Alpha = static_cast<float>(FMath::Clamp((RenderTime - Older->RecvTimeSec) / Span, 0.0, 1.0));
+				const float DtSpan = static_cast<float>(Span);
+
+				// Cubic Hermite interpolation for curved jump & knockback arcs
+				const float T2 = Alpha * Alpha;
+				const float T3 = T2 * Alpha;
+				const float H00 = 2.0f * T3 - 3.0f * T2 + 1.0f;
+				const float H10 = T3 - 2.0f * T2 + Alpha;
+				const float H01 = -2.0f * T3 + 3.0f * T2;
+				const float H11 = T3 - T2;
+
+				OutState = *P1;
+				OutState.PosX = H00 * P0->PosX + H10 * (P0->VelX * DtSpan) + H01 * P1->PosX + H11 * (P1->VelX * DtSpan);
+				OutState.PosY = H00 * P0->PosY + H10 * (P0->VelY * DtSpan) + H01 * P1->PosY + H11 * (P1->VelY * DtSpan);
+				OutState.PosZ = H00 * P0->PosZ + H10 * (P0->VelZ * DtSpan) + H01 * P1->PosZ + H11 * (P1->VelZ * DtSpan);
+				OutState.VelX = FMath::Lerp(P0->VelX, P1->VelX, Alpha);
+				OutState.VelY = FMath::Lerp(P0->VelY, P1->VelY, Alpha);
+				OutState.VelZ = FMath::Lerp(P0->VelZ, P1->VelZ, Alpha);
+
+				const float YawDelta = FMath::UnwindDegrees(P1->YawDeg - P0->YawDeg);
+				OutState.YawDeg = FMath::UnwindDegrees(P0->YawDeg + YawDelta * Alpha);
+				return true;
+			}
+		}
+	}
+
+	OutState = *LatestP;
+	const float ExtraDt = static_cast<float>(FMath::Clamp(NowSec - LatestSnapshotRecvTimeSec, 0.0, 0.028));
+	OutState.PosX += OutState.VelX * ExtraDt;
+	OutState.PosY += OutState.VelY * ExtraDt;
+	if (FMath::Abs(OutState.VelZ) > 5.0f)
+	{
+		OutState.PosZ += OutState.VelZ * ExtraDt;
+	}
+	return true;
 }

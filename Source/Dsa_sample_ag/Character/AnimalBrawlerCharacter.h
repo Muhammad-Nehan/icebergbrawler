@@ -11,6 +11,8 @@ class UCameraComponent;
 class UTextRenderComponent;
 class UAnimSequence;
 class AIcebergArenaActor;
+class USceneComponent;
+class UStaticMeshComponent;
 
 UCLASS()
 class DSA_SAMPLE_AG_API AAnimalBrawlerCharacter : public ACharacter
@@ -22,6 +24,7 @@ public:
 
 	void ConfigurePlayer(int32 InPlayerId, bool bInIsLocalPlayer, EAnimalChoice InAnimal, const FString& InPlayerName, UIceBrawlerGameConfig* InConfig);
 	void ApplyServerSnapshot(const IceBrawlerNet::FPlayerSnapshot& Snap, float DeltaTime);
+	void TriggerImpactFeedback(float Intensity);
 	void SkipLocalEliminationAnimation();
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Character")
@@ -62,6 +65,13 @@ private:
 
 	void LoadAnimalMeshAndAnimations();
 	void PlayStateAnimation(uint8 NewState);
+	AIcebergArenaActor* GetArenaActor();
+
+	UPROPERTY(VisibleAnywhere, Category = "Visuals")
+	TObjectPtr<USceneComponent> VisualPivot;
+
+	UPROPERTY(VisibleAnywhere, Category = "Visuals")
+	TObjectPtr<UStaticMeshComponent> GuardAuraMesh;
 
 	UPROPERTY(VisibleAnywhere, Category = "Camera")
 	TObjectPtr<USpringArmComponent> CameraBoom;
@@ -102,8 +112,20 @@ private:
 	TWeakObjectPtr<AIcebergArenaActor> CachedArena;
 
 	FVector TargetServerPos = FVector::ZeroVector;
+	FVector CurrentServerVel = FVector::ZeroVector;
+	FVector PrevServerPos = FVector::ZeroVector;
+	FVector PrevServerVel = FVector::ZeroVector;
 	FRotator TargetServerRot = FRotator::ZeroRotator;
 	bool bHasReceivedSnapshot = false;
 	bool bHasTriggeredSeaSplash = false;
 	float InputSendAccum = 0.0f;
+
+	// Procedural animation & camera feel state
+	FRotator CurrentPivotTilt = FRotator::ZeroRotator;
+	float SquashOffsetZ = 0.0f;
+	float SquashVelZ = 0.0f;
+	float SnowDustAccum = 0.0f;
+	float GuardPulseTime = 0.0f;
+	float CameraShakeAmp = 0.0f;
+	float PrevVisualYaw = 0.0f;
 };

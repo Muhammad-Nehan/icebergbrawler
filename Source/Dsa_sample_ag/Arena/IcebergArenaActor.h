@@ -30,6 +30,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Arena")
 	void SpawnWaterSplash(const FVector& WaterLocation);
 
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Arena")
+	void SpawnSnowPuff(const FVector& GroundLocation, const FVector& MoveVelocity, float Scale = 0.22f);
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Arena")
+	void SpawnImpactBurst(const FVector& HitLocation, bool bBlockedOrHeavy);
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Arena")
+	void BreakRopeSpan(int32 RopeIndex);
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Arena")
+	void ResetArenaObstacles();
+
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Editor")
 	static bool ConnectMaterialWorldPositionOffset(UMaterial* Material, UMaterialExpression* Expression);
 
@@ -42,16 +54,13 @@ protected:
 
 private:
 	void RefreshImportedAssets();
+	void SetupArcticAtmosphereAndSky();
 	struct FFloatingIceBerg
 	{
 		TObjectPtr<UStaticMeshComponent> Mesh = nullptr;
 		FVector BaseLocation = FVector::ZeroVector;
 		float BaseYawDeg = 0.0f;
-		float BobPhaseA = 0.0f;
-		float BobPhaseB = 0.0f;
-		float BobAmplitude = 8.0f;
-		float TiltAmplitude = 1.8f;
-		float WaveSpeedScale = 1.0f;
+		float MassFactor = 0.5f;
 		float YawDriftAmp = 1.2f;
 	};
 
@@ -63,6 +72,7 @@ private:
 		float DurationSec = 1.0f;
 		float BaseScale = 0.25f;
 		float RingExpandRate = 2.8f;
+		float GravityZ = 1150.0f;
 		bool bIsFoamRing = false;
 	};
 
@@ -80,6 +90,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Arena")
 	TArray<TObjectPtr<UPointLightComponent>> TorchLights;
+
+	UPROPERTY(VisibleAnywhere, Category = "Arena")
+	TArray<TObjectPtr<UStaticMeshComponent>> RopeSpanMeshes;
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> SphereSplashMesh;
@@ -107,6 +120,15 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> IceCliffMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GlacierSnowMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GlacierIceMat;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GlacierCliffMat;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SplashMatWhite;
