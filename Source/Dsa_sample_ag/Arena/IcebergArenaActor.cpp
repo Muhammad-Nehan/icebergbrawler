@@ -35,6 +35,7 @@ AIcebergArenaActor::AIcebergArenaActor()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneMesh(TEXT("/Engine/BasicShapes/Plane.Plane"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMeshFinder(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMeshFinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMeshFinder(TEXT("/Engine/BasicShapes/Cone.Cone"));
 
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> AntarcticOceanMatFinder(TEXT("/Game/Environment/Arena/Materials/M_ArcticOcean_Antarctic.M_ArcticOcean_Antarctic"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> LiveOceanMatFinder(TEXT("/Game/Environment/Arena/Materials/M_ArcticOcean_Live.M_ArcticOcean_Live"));
@@ -42,10 +43,13 @@ AIcebergArenaActor::AIcebergArenaActor()
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SnowMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_Snow.M_Arena_Snow"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> IceRingMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_IceRing.M_Arena_IceRing"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> IceCliffMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_IceCliff.M_Arena_IceCliff"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SnowMistMatFinder(TEXT("/Game/Environment/Arena/Materials/M_FX_SnowMist.M_FX_SnowMist"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicShapeMatFinder(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
 	SphereSplashMesh = SphereMeshFinder.Object;
 	CylinderSplashMesh = CylinderMeshFinder.Object;
+	PlaneSplashMesh = PlaneMesh.Object;
+	ConeSplashMesh = ConeMeshFinder.Object;
 	FloeMesh = FloeMeshFinder.Succeeded() ? FloeMeshFinder.Object : CylinderMeshFinder.Object;
 	BergSpireMesh = BergSpireFinder.Succeeded() ? BergSpireFinder.Object : FloeMesh;
 	BergTabularMesh = BergTabularFinder.Succeeded() ? BergTabularFinder.Object : FloeMesh;
@@ -59,6 +63,7 @@ AIcebergArenaActor::AIcebergArenaActor()
 	GlacierCliffMat = IceCliffMat;
 	SplashMatWhite = SnowMatFinder.Succeeded() ? SnowMatFinder.Object : BasicShapeMatFinder.Object;
 	SplashMatFoam = IceRingMatFinder.Succeeded() ? IceRingMatFinder.Object : BasicShapeMatFinder.Object;
+	SnowMistMat = SnowMistMatFinder.Succeeded() ? SnowMistMatFinder.Object : SplashMatWhite;
 
 	ArenaMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ArenaMesh"));
 	ArenaMesh->SetupAttachment(Root);
@@ -182,6 +187,10 @@ void AIcebergArenaActor::RefreshImportedAssets()
 	if (UMaterialInterface* LoadedGCliff = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Arena/Materials/M_Glacier_Cliff.M_Glacier_Cliff")))
 	{
 		GlacierCliffMat = LoadedGCliff;
+	}
+	if (UMaterialInterface* LoadedMist = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Arena/Materials/M_FX_SnowMist.M_FX_SnowMist")))
+	{
+		SnowMistMat = LoadedMist;
 	}
 
 	// Re-apply latest glacier/floe assets & materials onto already-constructed floating berg components
@@ -659,42 +668,93 @@ void AIcebergArenaActor::SpawnWaterSplash(const FVector& WaterLocation)
 
 void AIcebergArenaActor::SpawnSnowPuff(const FVector& GroundLocation, const FVector& MoveVelocity, float Scale)
 {
-	if (SphereSplashMesh == nullptr || GetWorld() == nullptr || ActiveSplashes.Num() > 96)
+	if (GetWorld() == nullptr || ActiveSplashes.Num() > 110)
 	{
 		return;
 	}
 
-	const int32 PuffCount = 2;
-	for (int32 i = 0; i < PuffCount; ++i)
+	const FVector MoveDir2D = FVector(MoveVelocity.X, MoveVelocity.Y, 0.0f).GetSafeNormal();
+	const FVector BackDir = MoveDir2D.IsNearlyZero() ? FVector(-1.0f, 0.0f, 0.0f) : -MoveDir2D;
+	const FVector RightDir = FVector(-BackDir.Y, BackDir.X, 0.0f);
+	const float MoveYawDeg = BackDir.Rotation().Yaw;
+
+	// 1. Soft translucent expanding snow-powder wisps (flat & angled billowy mist quads — ZERO balls!)
+	if (PlaneSplashMesh != nullptr && SnowMistMat != nullptr)
 	{
-		UStaticMeshComponent* Puff = NewObject<UStaticMeshComponent>(this);
-		Puff->SetStaticMesh(SphereSplashMesh.Get());
-		if (SplashMatWhite != nullptr)
+		for (int32 i = 0; i < 2; ++i)
 		{
-			Puff->SetMaterial(0, SplashMatWhite.Get());
+			UStaticMeshComponent* MistComp = NewObject<UStaticMeshComponent>(this);
+			MistComp->SetStaticMesh(PlaneSplashMesh.Get());
+			UMaterialInstanceDynamic* DynMat = UMaterialInstanceDynamic::Create(SnowMistMat.Get(), MistComp);
+			const float InitOpacity = FMath::Clamp(0.40f + Scale * 0.70f, 0.35f, 0.72f);
+			if (DynMat != nullptr)
+			{
+				DynMat->SetScalarParameterValue(TEXT("OpacityFade"), InitOpacity);
+				MistComp->SetMaterial(0, DynMat);
+			}
+			MistComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			MistComp->SetCastShadow(false);
+			MistComp->SetupAttachment(Root);
+			MistComp->RegisterComponent();
+
+			const float SideJitter = (i == 0 ? -1.0f : 1.0f) * FMath::FRandRange(4.0f, 14.0f);
+			const FVector SpawnPos = GroundLocation + RightDir * SideJitter + BackDir * FMath::FRandRange(2.0f, 10.0f) + FVector(0.0f, 0.0f, 4.0f + i * 5.0f);
+			MistComp->SetWorldLocation(SpawnPos);
+
+			// One low ground-hugging powder drift + one angled cloud plume facing camera/rear
+			const float PitchTilt = (i == 0) ? FMath::FRandRange(12.0f, 24.0f) : FMath::FRandRange(52.0f, 70.0f);
+			MistComp->SetWorldRotation(FRotator(PitchTilt, MoveYawDeg + FMath::FRandRange(-35.0f, 35.0f), FMath::FRandRange(-20.0f, 20.0f)));
+
+			const float BaseMistScale = FMath::Clamp(Scale * 1.15f, 0.16f, 0.44f);
+			MistComp->SetWorldScale3D(FVector(BaseMistScale));
+
+			FSplashParticle P;
+			P.Mesh = MistComp;
+			P.DynMat = DynMat;
+			P.Velocity = BackDir * FMath::FRandRange(40.0f, 95.0f) + RightDir * (SideJitter * 3.2f) + FVector(0.0f, 0.0f, FMath::FRandRange(22.0f, 48.0f));
+			P.SpinRate = FRotator(0.0f, (i == 0 ? 1.0f : -1.0f) * FMath::FRandRange(35.0f, 75.0f), 0.0f);
+			P.ElapsedSec = 0.0f;
+			P.DurationSec = FMath::FRandRange(0.40f, 0.55f);
+			P.BaseScale = BaseMistScale;
+			P.BaseOpacity = InitOpacity;
+			P.GravityZ = 40.0f; // Gentle swirl slowdown & float rather than rising bubbles
+			P.bIsSnowMist = true;
+			ActiveSplashes.Add(P);
 		}
-		Puff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Puff->SetCastShadow(false);
-		Puff->SetupAttachment(Root);
-		Puff->RegisterComponent();
+	}
 
-		const float SideSign = (i == 0) ? -1.0f : 1.0f;
-		const FVector RightDir = FVector(-MoveVelocity.Y, MoveVelocity.X, 0.0f).GetSafeNormal();
-		const FVector SpawnPos = GroundLocation + RightDir * (SideSign * 14.0f) + FVector(0.0f, 0.0f, 8.0f);
-		Puff->SetWorldLocation(SpawnPos);
+	// 2. Tiny sharp tumbling ice-crystal micro-chips (only on brisk run/sprint/carve steps)
+	if (ConeSplashMesh != nullptr && SplashMatFoam != nullptr && Scale >= 0.19f)
+	{
+		const int32 ShardCount = (Scale >= 0.28f) ? 3 : 2;
+		for (int32 i = 0; i < ShardCount; ++i)
+		{
+			UStaticMeshComponent* Shard = NewObject<UStaticMeshComponent>(this);
+			Shard->SetStaticMesh(ConeSplashMesh.Get());
+			Shard->SetMaterial(0, (i % 2 == 0) ? SplashMatFoam.Get() : SplashMatWhite.Get());
+			Shard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Shard->SetCastShadow(false);
+			Shard->SetupAttachment(Root);
+			Shard->RegisterComponent();
 
-		const float PuffScale = Scale * (0.85f + 0.25f * static_cast<float>(i));
-		Puff->SetWorldScale3D(FVector(PuffScale));
+			const float Lat = FMath::FRandRange(-16.0f, 16.0f);
+			Shard->SetWorldLocation(GroundLocation + RightDir * Lat + FVector(0.0f, 0.0f, 5.0f));
+			Shard->SetWorldRotation(FRotator(FMath::FRandRange(-75.0f, 75.0f), FMath::FRandRange(0.0f, 360.0f), FMath::FRandRange(-75.0f, 75.0f)));
 
-		FSplashParticle P;
-		P.Mesh = Puff;
-		P.Velocity = (-MoveVelocity.GetSafeNormal() * 45.0f) + RightDir * (SideSign * 38.0f) + FVector(0.0f, 0.0f, 55.0f + 22.0f * i);
-		P.ElapsedSec = 0.0f;
-		P.DurationSec = 0.36f + 0.06f * i;
-		P.BaseScale = PuffScale;
-		P.GravityZ = -60.0f;
-		P.bIsFoamRing = false;
-		ActiveSplashes.Add(P);
+			const FVector CrystalDims(0.022f, 0.022f, FMath::FRandRange(0.055f, 0.088f));
+			Shard->SetWorldScale3D(CrystalDims);
+
+			FSplashParticle P;
+			P.Mesh = Shard;
+			P.NonUniformScale = CrystalDims;
+			P.BaseScale = 1.0f;
+			P.Velocity = BackDir * FMath::FRandRange(80.0f, 165.0f) + RightDir * FMath::FRandRange(-55.0f, 55.0f) + FVector(0.0f, 0.0f, FMath::FRandRange(115.0f, 205.0f));
+			P.SpinRate = FRotator(FMath::FRandRange(-540.0f, 540.0f), FMath::FRandRange(-480.0f, 480.0f), FMath::FRandRange(-540.0f, 540.0f));
+			P.ElapsedSec = 0.0f;
+			P.DurationSec = FMath::FRandRange(0.28f, 0.42f);
+			P.GravityZ = 980.0f;
+			ActiveSplashes.Add(P);
+		}
 	}
 }
 
@@ -864,13 +924,34 @@ void AIcebergArenaActor::Tick(float DeltaTime)
 			const float ThickScale = FMath::Lerp(0.06f, 0.004f, Alpha);
 			P.Mesh->SetWorldScale3D(FVector(RadiusScale, RadiusScale, ThickScale));
 		}
+		else if (P.bIsSnowMist)
+		{
+			P.Velocity.Z -= P.GravityZ * DeltaTime;
+			P.Velocity *= FMath::Max(0.0f, 1.0f - DeltaTime * 3.2f);
+			P.Mesh->SetWorldLocation(P.Mesh->GetComponentLocation() + P.Velocity * DeltaTime);
+			if (!P.SpinRate.IsNearlyZero())
+			{
+				P.Mesh->AddWorldRotation(P.SpinRate * DeltaTime);
+			}
+			const float ExpandScale = P.BaseScale * (1.0f + Alpha * 1.55f);
+			P.Mesh->SetWorldScale3D(FVector(ExpandScale));
+			if (P.DynMat != nullptr)
+			{
+				const float FadeOut = FMath::Square(1.0f - Alpha);
+				P.DynMat->SetScalarParameterValue(TEXT("OpacityFade"), P.BaseOpacity * FadeOut);
+			}
+		}
 		else
 		{
 			P.Velocity.Z -= P.GravityZ * DeltaTime;
 			const FVector NewLoc = P.Mesh->GetComponentLocation() + P.Velocity * DeltaTime;
 			P.Mesh->SetWorldLocation(NewLoc);
+			if (!P.SpinRate.IsNearlyZero())
+			{
+				P.Mesh->AddWorldRotation(P.SpinRate * DeltaTime);
+			}
 			const float CurScale = P.BaseScale * (1.0f - Alpha * 0.85f);
-			P.Mesh->SetWorldScale3D(FVector(FMath::Max(0.02f, CurScale)));
+			P.Mesh->SetWorldScale3D(P.NonUniformScale * FMath::Max(0.02f, CurScale));
 		}
 	}
 }

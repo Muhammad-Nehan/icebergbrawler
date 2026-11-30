@@ -50,6 +50,7 @@ def import_seascape_textures():
         ("T_ArcticSnow_Normal", True, False),
         ("T_ArcticCloud_Noise", False, False),
         ("T_Ocean_Caustics", False, False),
+        ("T_FX_SnowPuff", False, True),
     ]
     loaded = {}
     for name, is_normal, is_srgb in tex_specs:
@@ -858,6 +859,41 @@ def import_arena(arena_mats):
             unreal.log(f"Imported & bound breakable {rname}")
 
 
+def build_snow_mist_material(textures):
+    """Build soft translucent powder-snow mist material with animated OpacityFade scalar."""
+    path = f"{MAT_DIR}/M_FX_SnowMist"
+    if eal.does_asset_exist(path):
+        eal.delete_asset(path)
+
+    mat = asset_tools.create_asset("M_FX_SnowMist", MAT_DIR, unreal.Material, mat_factory)
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+
+    em = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, -140)
+    em.set_editor_property("constant", unreal.LinearColor(0.86, 0.94, 1.0, 1.0))
+    connect_prop(em, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
+    ts = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSample, -480, 60)
+    if textures.get("T_FX_SnowPuff"):
+        ts.set_editor_property("texture", textures["T_FX_SnowPuff"])
+    ts.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+    fade = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -480, 260)
+    fade.set_editor_property("parameter_name", "OpacityFade")
+    fade.set_editor_property("default_value", 0.58)
+
+    mul = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -200, 120)
+    connect_expr(ts, "A", mul, "A")
+    connect_expr(fade, "", mul, "B")
+    connect_prop(mul, "", unreal.MaterialProperty.MP_OPACITY)
+
+    mel.recompile_material(mat)
+    eal.save_asset(path)
+    unreal.log("Built soft translucent M_FX_SnowMist")
+    return mat
+
+
 def import_sea_and_bergs(arena_mats=None, textures=None, glacier_mats=None):
     """Import ocean & glacier textures, PBR shaders, SM_ArcticSea, and all 4 sculpted icebergs/floes."""
     if arena_mats is None:
@@ -868,6 +904,7 @@ def import_sea_and_bergs(arena_mats=None, textures=None, glacier_mats=None):
     ocean_mat = build_arctic_ocean_material(textures)
     if glacier_mats is None:
         glacier_mats = build_glacier_materials(textures)
+    build_snow_mist_material(textures)
     build_arctic_cloud_dome_material(textures)
     combined_mats = dict(arena_mats)
     combined_mats.update(glacier_mats)

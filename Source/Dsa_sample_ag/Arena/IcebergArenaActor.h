@@ -6,6 +6,7 @@
 
 class UMaterial;
 class UMaterialExpression;
+class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPointLightComponent;
 class UStaticMesh;
@@ -67,13 +68,18 @@ private:
 	struct FSplashParticle
 	{
 		TObjectPtr<UStaticMeshComponent> Mesh = nullptr;
+		TObjectPtr<UMaterialInstanceDynamic> DynMat = nullptr;
 		FVector Velocity = FVector::ZeroVector;
+		FVector NonUniformScale = FVector(1.0f);
+		FRotator SpinRate = FRotator::ZeroRotator;
 		float ElapsedSec = 0.0f;
 		float DurationSec = 1.0f;
 		float BaseScale = 0.25f;
+		float BaseOpacity = 0.55f;
 		float RingExpandRate = 2.8f;
 		float GravityZ = 1150.0f;
 		bool bIsFoamRing = false;
+		bool bIsSnowMist = false;
 	};
 
 	void BuildOuterIceFloes();
@@ -99,6 +105,12 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> CylinderSplashMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> PlaneSplashMesh;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> ConeSplashMesh;
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> BergSpireMesh;
@@ -135,6 +147,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SplashMatFoam;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SnowMistMat;
 
 	TArray<FFloatingIceBerg> FloatingIceFloes;
 	TArray<FSplashParticle> ActiveSplashes;

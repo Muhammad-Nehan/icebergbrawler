@@ -223,6 +223,18 @@ void AAnimalBrawlerCharacter::PlayStateAnimation(uint8 NewState)
 								State == IceBrawlerNet::EActionState::Defend ||
 								State == IceBrawlerNet::EActionState::Fall);
 			GetMesh()->PlayAnimation(Seq, bLoop);
+			if (State == IceBrawlerNet::EActionState::Punch)
+			{
+				GetMesh()->SetPlayRate(FMath::Max(1.0f, Seq->GetPlayLength() / 0.36f));
+			}
+			else if (State == IceBrawlerNet::EActionState::Kick)
+			{
+				GetMesh()->SetPlayRate(FMath::Max(1.0f, Seq->GetPlayLength() / 0.42f));
+			}
+			else
+			{
+				GetMesh()->SetPlayRate(1.0f);
+			}
 		}
 	}
 }
@@ -334,7 +346,7 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 	const float YawVelDeg = FMath::UnwindDegrees(CurYaw - PrevVisualYaw) / SafeDt;
 	PrevVisualYaw = CurYaw;
 
-	// 1. Scale locomotion playback speed to match actual ice skating speed
+	// 1. Scale locomotion playback speed to match actual ice skating speed (preserve combat attack rate!)
 	const auto Action = static_cast<IceBrawlerNet::EActionState>(CurrentActionState);
 	if (Action == IceBrawlerNet::EActionState::Walk ||
 		Action == IceBrawlerNet::EActionState::Run ||
@@ -342,7 +354,8 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 	{
 		GetMesh()->SetPlayRate(FMath::Clamp(Speed2D / 420.0f, 0.72f, 1.55f));
 	}
-	else
+	else if (Action != IceBrawlerNet::EActionState::Punch &&
+			 Action != IceBrawlerNet::EActionState::Kick)
 	{
 		GetMesh()->SetPlayRate(1.0f);
 	}
@@ -407,20 +420,36 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 		}
 	}
 
-	// 5. Ice snow spray behind paws during sprint / sharp carves
+	// 5. Alternating Left/Right paw snow mist & ice crystal wake during Walk / Run / Sprint / Carve
 	const bool bGroundedApprox = (GetActorLocation().Z >= 84.0f && GetActorLocation().Z <= 104.0f);
-	if (!bEliminated && bGroundedApprox && Speed2D > 310.0f)
+	if (!bEliminated && bGroundedApprox && Speed2D > 135.0f)
 	{
 		SnowDustAccum += Dt;
 		const bool bSkidding = FMath::Abs(RightSpeed) > 165.0f || Action == IceBrawlerNet::EActionState::Dodge;
-		const float Interval = bSkidding ? 0.065f : 0.12f;
+		float Interval = 0.25f;
+		float PuffScale = 0.16f;
+		if (bSkidding || Speed2D >= 680.0f)
+		{
+			Interval = 0.080f;
+			PuffScale = 0.32f;
+		}
+		else if (Speed2D >= 450.0f)
+		{
+			Interval = 0.135f;
+			PuffScale = 0.23f;
+		}
 		if (SnowDustAccum >= Interval)
 		{
 			SnowDustAccum = 0.0f;
 			if (AIcebergArenaActor* Arena = GetArenaActor())
 			{
-				const FVector FeetPos(GetActorLocation().X, GetActorLocation().Y, 0.0f);
-				Arena->SpawnSnowPuff(FeetPos, Vel2D, bSkidding ? 0.22f : 0.14f);
+				const float FootSide = bLeftFootStepNext ? -18.0f : 18.0f;
+				bLeftFootStepNext = !bLeftFootStepNext;
+				const FVector FootPos(
+					GetActorLocation().X + ActorRight.X * FootSide - ActorFwd.X * 10.0f,
+					GetActorLocation().Y + ActorRight.Y * FootSide - ActorFwd.Y * 10.0f,
+					0.0f);
+				Arena->SpawnSnowPuff(FootPos, Vel2D, PuffScale);
 			}
 		}
 	}

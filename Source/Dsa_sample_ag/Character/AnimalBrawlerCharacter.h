@@ -126,6 +126,7 @@ private:
 	float SquashOffsetZ = 0.0f;
 	float SquashVelZ = 0.0f;
 	float SnowDustAccum = 0.0f;
+	bool bLeftFootStepNext = true;
 	float GuardPulseTime = 0.0f;
 	float CameraShakeAmp = 0.0f;
 	float PrevVisualYaw = 0.0f;

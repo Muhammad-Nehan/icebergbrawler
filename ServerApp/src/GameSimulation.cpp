@@ -1103,7 +1103,7 @@ namespace IceBrawlerServer
 	{
 		const FAnimalPhysicsProfile ProfA = FServerPhysicsConfig::GetProfileForAnimal(Attacker->Animal);
 		Attacker->AttackCooldownEnd = CurrentTimeSec + Config.AttackCooldownSec;
-		Attacker->ActionAnimEnd = CurrentTimeSec + (IsKick ? 0.36 : 0.28);
+		Attacker->ActionAnimEnd = CurrentTimeSec + (IsKick ? 0.42 : 0.36);
 		Attacker->ActionState = IsKick ? IceBrawlerNet::EActionState::Kick : IceBrawlerNet::EActionState::Punch;
 
 		const float YawRad = Attacker->YawDeg * (PI_F / 180.0f);
