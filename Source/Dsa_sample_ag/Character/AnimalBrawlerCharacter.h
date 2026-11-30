@@ -23,6 +23,7 @@ public:
 	AAnimalBrawlerCharacter();
 
 	void ConfigurePlayer(int32 InPlayerId, bool bInIsLocalPlayer, EAnimalChoice InAnimal, const FString& InPlayerName, UIceBrawlerGameConfig* InConfig);
+	void SetLobbyShowcaseMode(bool bPlayFlourish = true);
 	void ApplyServerSnapshot(const IceBrawlerNet::FPlayerSnapshot& Snap, float DeltaTime);
 	void TriggerImpactFeedback(float Intensity);
 	void SkipLocalEliminationAnimation();

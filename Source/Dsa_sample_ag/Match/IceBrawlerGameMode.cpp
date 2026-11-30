@@ -32,29 +32,174 @@ void AIceBrawlerGameMode::BeginPlay()
 	{
 		TArray<AActor*> AllCams;
 		UGameplayStatics::GetAllActorsOfClass(GetWorld(), ACameraActor::StaticClass(), AllCams);
-		const FVector MenuCamLoc(-2550.0f, -1550.0f, 780.0f);
-		const FRotator MenuCamRot = (FVector(200.0f, 120.0f, 110.0f) - MenuCamLoc).Rotation();
 		if (AllCams.Num() > 0 && AllCams[0] != nullptr)
 		{
-			AllCams[0]->SetActorLocationAndRotation(MenuCamLoc, MenuCamRot);
-			PC->SetViewTarget(AllCams[0]);
+			MenuCameraActor = AllCams[0];
 		}
-		else if (ACameraActor* MenuCam = GetWorld()->SpawnActor<ACameraActor>(MenuCamLoc, MenuCamRot))
+		else
 		{
-			PC->SetViewTarget(MenuCam);
+			MenuCameraActor = GetWorld()->SpawnActor<ACameraActor>(FVector::ZeroVector, FRotator::ZeroRotator);
 		}
+		ApplyMenuOrShowcaseCamera(false);
 	}
 
 	if (UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr)
 	{
+		Net->OnConnectionStatusChanged.AddDynamic(this, &AIceBrawlerGameMode::HandleConnectionStatusChanged);
+		Net->OnLobbyUpdated.AddDynamic(this, &AIceBrawlerGameMode::HandleLobbyUpdated);
 		Net->OnRoundStarted.AddDynamic(this, &AIceBrawlerGameMode::HandleRoundStarted);
 		Net->OnCombatEventReceived.AddDynamic(this, &AIceBrawlerGameMode::HandleCombatEvent);
 		Net->OnPlayerEliminatedNet.AddDynamic(this, &AIceBrawlerGameMode::HandlePlayerEliminated);
 	}
 }
 
+void AIceBrawlerGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr)
+	{
+		Net->OnConnectionStatusChanged.RemoveDynamic(this, &AIceBrawlerGameMode::HandleConnectionStatusChanged);
+		Net->OnLobbyUpdated.RemoveDynamic(this, &AIceBrawlerGameMode::HandleLobbyUpdated);
+		Net->OnRoundStarted.RemoveDynamic(this, &AIceBrawlerGameMode::HandleRoundStarted);
+		Net->OnCombatEventReceived.RemoveDynamic(this, &AIceBrawlerGameMode::HandleCombatEvent);
+		Net->OnPlayerEliminatedNet.RemoveDynamic(this, &AIceBrawlerGameMode::HandlePlayerEliminated);
+	}
+	DestroyLobbyPreview();
+	Super::EndPlay(EndPlayReason);
+}
+
+void AIceBrawlerGameMode::ApplyMenuOrShowcaseCamera(bool bLobbyShowcase)
+{
+	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (MenuCameraActor == nullptr)
+	{
+		return;
+	}
+
+	if (bLobbyShowcase)
+	{
+		// Showcase angle framing the 3D brawler cleanly in the left-center stage clear of right dossier & bottom cards
+		const FVector CamLoc(-460.0f, -195.0f, 198.0f);
+		const FRotator CamRot = (FVector(-85.0f, 110.0f, 108.0f) - CamLoc).Rotation();
+		MenuCameraActor->SetActorLocationAndRotation(CamLoc, CamRot);
+	}
+	else
+	{
+		const FVector MenuCamLoc(-2550.0f, -1550.0f, 780.0f);
+		const FRotator MenuCamRot = (FVector(200.0f, 120.0f, 110.0f) - MenuCamLoc).Rotation();
+		MenuCameraActor->SetActorLocationAndRotation(MenuCamLoc, MenuCamRot);
+	}
+
+	if (PC != nullptr)
+	{
+		PC->SetViewTarget(MenuCameraActor);
+		PC->SetInputMode(FInputModeGameAndUI());
+		PC->bShowMouseCursor = true;
+	}
+}
+
+void AIceBrawlerGameMode::DestroyLobbyPreview()
+{
+	if (LobbyPreviewActor != nullptr)
+	{
+		LobbyPreviewActor->Destroy();
+		LobbyPreviewActor = nullptr;
+	}
+	ActivePreviewChoice = EAnimalChoice::None;
+}
+
+void AIceBrawlerGameMode::PreviewLobbyAnimal(EAnimalChoice Choice)
+{
+	if (Choice == EAnimalChoice::None || GetWorld() == nullptr)
+	{
+		return;
+	}
+
+	ApplyMenuOrShowcaseCamera(true);
+
+	const FVector ShowcaseLoc(-60.0f, 30.0f, 92.0f);
+	const FRotator ShowcaseRot(0.0f, -146.0f, 0.0f);
+	const bool bAnimalChanged = (ActivePreviewChoice != Choice) || (LobbyPreviewActor == nullptr);
+
+	if (LobbyPreviewActor == nullptr)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		LobbyPreviewActor = GetWorld()->SpawnActor<AAnimalBrawlerCharacter>(
+			AAnimalBrawlerCharacter::StaticClass(),
+			FTransform(ShowcaseRot, ShowcaseLoc),
+			Params);
+	}
+	else
+	{
+		LobbyPreviewActor->SetActorLocationAndRotation(ShowcaseLoc, ShowcaseRot);
+	}
+
+	if (LobbyPreviewActor != nullptr && bAnimalChanged)
+	{
+		ActivePreviewChoice = Choice;
+		LobbyPreviewActor->ConfigurePlayer(0, false, Choice, TEXT(""), GameConfig);
+		LobbyPreviewActor->SetLobbyShowcaseMode(true);
+	}
+}
+
+void AIceBrawlerGameMode::HandleConnectionStatusChanged(bool bConnected, int32 /*AssignedPlayerId*/)
+{
+	if (!bConnected)
+	{
+		DestroyLobbyPreview();
+		SpawnedCharacters.ForEach([](const uint32& /*Key*/, AAnimalBrawlerCharacter*& Char)
+		{
+			if (Char != nullptr)
+			{
+				Char->Destroy();
+				Char = nullptr;
+			}
+		});
+		SpawnedCharacters.Clear();
+		ApplyMenuOrShowcaseCamera(false);
+	}
+}
+
+void AIceBrawlerGameMode::HandleLobbyUpdated(EGameMatchPhase Phase, float /*CountdownSec*/, const TArray<FClientPlayerView>& Players)
+{
+	if (Phase == EGameMatchPhase::Lobby)
+	{
+		UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr;
+		const int32 LocalId = Net ? Net->GetLocalPlayerId() : 0;
+		EAnimalChoice Desired = ActivePreviewChoice;
+		for (const FClientPlayerView& P : Players)
+		{
+			if (P.PlayerId == LocalId && P.Animal != EAnimalChoice::None)
+			{
+				Desired = P.Animal;
+				break;
+			}
+		}
+		if (Desired == EAnimalChoice::None)
+		{
+			Desired = EAnimalChoice::PolarBear;
+		}
+		PreviewLobbyAnimal(Desired);
+	}
+	else if (Phase == EGameMatchPhase::Matchmaking)
+	{
+		DestroyLobbyPreview();
+		ApplyMenuOrShowcaseCamera(false);
+	}
+	else if (Phase != EGameMatchPhase::Playing)
+	{
+		DestroyLobbyPreview();
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+		{
+			PC->SetInputMode(FInputModeGameAndUI());
+			PC->bShowMouseCursor = true;
+		}
+	}
+}
+
 void AIceBrawlerGameMode::HandleRoundStarted(int32 /*RoundNumber*/)
 {
+	DestroyLobbyPreview();
 	if (ArenaActor != nullptr)
 	{
 		ArenaActor->ResetArenaObstacles();

@@ -271,7 +271,16 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::UpdateLobby(float DeltaSec, double CurrentTimeSec)
 	{
-		PhaseTimerSec -= DeltaSec;
+		// In Solo Arena (1 player), keep draft open indefinitely until player clicks Start Match
+		if (Network.GetPlayerList().Size() <= 1)
+		{
+			PhaseTimerSec = IceBrawlerNet::LOBBY_DURATION_SEC;
+		}
+		else
+		{
+			PhaseTimerSec -= DeltaSec;
+		}
+
 		StateBroadcastAccum += DeltaSec;
 		if (StateBroadcastAccum >= 0.25)
 		{
@@ -279,7 +288,7 @@ namespace IceBrawlerServer
 			BroadcastLobbyState();
 		}
 
-		if (PhaseTimerSec <= 0.0f)
+		if (Network.GetPlayerList().Size() > 1 && PhaseTimerSec <= 0.0f)
 		{
 			AutoAssignRemainingAnimals();
 			BroadcastLobbyState();

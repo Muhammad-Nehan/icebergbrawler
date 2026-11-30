@@ -19,11 +19,20 @@ public:
 	AIceBrawlerGameMode();
 
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	void PreviewLobbyAnimal(EAnimalChoice Choice);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "IceBrawler|Config")
 	TObjectPtr<UIceBrawlerGameConfig> GameConfig;
 
 protected:
+	UFUNCTION()
+	void HandleConnectionStatusChanged(bool bConnected, int32 AssignedPlayerId);
+
+	UFUNCTION()
+	void HandleLobbyUpdated(EGameMatchPhase Phase, float CountdownSec, const TArray<FClientPlayerView>& Players);
+
 	UFUNCTION()
 	void HandleRoundStarted(int32 RoundNumber);
 
@@ -35,9 +44,18 @@ protected:
 
 private:
 	void SpawnOrResetPlayers();
+	void DestroyLobbyPreview();
+	void ApplyMenuOrShowcaseCamera(bool bLobbyShowcase);
 
 	UPROPERTY()
 	TObjectPtr<AIcebergArenaActor> ArenaActor;
 
+	UPROPERTY()
+	TObjectPtr<AActor> MenuCameraActor;
+
+	UPROPERTY()
+	TObjectPtr<AAnimalBrawlerCharacter> LobbyPreviewActor;
+
+	EAnimalChoice ActivePreviewChoice = EAnimalChoice::None;
 	IceBrawlerDSA::TCustomHashMap<uint32, AAnimalBrawlerCharacter*> SpawnedCharacters;
 };

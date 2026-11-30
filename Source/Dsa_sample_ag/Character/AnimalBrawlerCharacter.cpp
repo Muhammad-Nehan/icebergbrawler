@@ -133,6 +133,27 @@ void AAnimalBrawlerCharacter::ConfigurePlayer(int32 InPlayerId, bool bInIsLocalP
 	PlayStateAnimation(static_cast<uint8>(IceBrawlerNet::EActionState::Idle));
 }
 
+void AAnimalBrawlerCharacter::SetLobbyShowcaseMode(bool bPlayFlourish)
+{
+	if (NameplateText != nullptr)
+	{
+		NameplateText->SetVisibility(false);
+	}
+	if (GetCapsuleComponent() != nullptr)
+	{
+		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	SetActorHiddenInGame(false);
+	if (bPlayFlourish)
+	{
+		SquashVelZ = -3.6f;
+		if (AIcebergArenaActor* Arena = GetArenaActor())
+		{
+			Arena->SpawnSnowPuff(FVector(GetActorLocation().X, GetActorLocation().Y, 4.0f), FVector(0.0f, 0.0f, 120.0f), 0.30f);
+		}
+	}
+}
+
 void AAnimalBrawlerCharacter::LoadAnimalMeshAndAnimations()
 {
 	FString AnimalFolder = TEXT("PolarBear");

@@ -1,7 +1,9 @@
 #include "IceBrawlerHUD.h"
 #include "IceBrawlerUIStyle.h"
+#include "Match/IceBrawlerGameMode.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Images/SImage.h"
@@ -81,10 +83,10 @@ public:
 							BuildMatchmakingScreen()
 						]
 
-						// Area 2B: Character Draft Lobby
+						// Area 2B: Character Draft Lobby (Edge-framed around live 3D showcase)
 						+ SOverlay::Slot()
-						.HAlign(HAlign_Center)
-						.VAlign(VAlign_Center)
+						.HAlign(HAlign_Fill)
+						.VAlign(VAlign_Fill)
 						[
 							BuildLobbyScreen()
 						]
@@ -128,6 +130,7 @@ public:
 	void NotifyRoundStarted(int32 RoundNumber)
 	{
 		CombatFeed.Reset();
+		PendingLobbyChoice = EAnimalChoice::None;
 		LastRankedResults.Reset();
 		LastWinnerId = 0;
 		bLastResultsFinal = false;
@@ -303,6 +306,38 @@ private:
 		return FString::Printf(TEXT("Fighter %d"), PlayerId);
 	}
 
+	EAnimalChoice GetActiveLobbyChoice() const
+	{
+		if (const FClientPlayerView* Local = FindLocalPlayerView())
+		{
+			if (Local->Animal != EAnimalChoice::None)
+			{
+				return Local->Animal;
+			}
+		}
+		return (PendingLobbyChoice != EAnimalChoice::None) ? PendingLobbyChoice : EAnimalChoice::PolarBear;
+	}
+
+	void SelectLobbyFighter(EAnimalChoice Choice)
+	{
+		if (Choice == EAnimalChoice::None)
+		{
+			return;
+		}
+		PendingLobbyChoice = Choice;
+		if (Net != nullptr)
+		{
+			Net->SendSelectCharacter(Choice);
+		}
+		if (PC != nullptr && PC->GetWorld() != nullptr)
+		{
+			if (AIceBrawlerGameMode* GM = Cast<AIceBrawlerGameMode>(UGameplayStatics::GetGameMode(PC->GetWorld())))
+			{
+				GM->PreviewLobbyAnimal(Choice);
+			}
+		}
+	}
+
 	const FClientPlayerView* FindLocalPlayerView() const
 	{
 		if (Net == nullptr) return nullptr;
@@ -372,6 +407,7 @@ private:
 	{
 		if (Net == nullptr) return;
 		bLastWasSolo = false;
+		PendingLobbyChoice = EAnimalChoice::None;
 		LastServerIp = GetValidatedServerIp();
 		LastPlayerName = GetValidatedCallsign();
 		Net->ConnectToServer(LastServerIp, LastPlayerName);
@@ -381,6 +417,7 @@ private:
 	{
 		if (Net == nullptr) return;
 		bLastWasSolo = true;
+		PendingLobbyChoice = EAnimalChoice::None;
 		LastPlayerName = GetValidatedCallsign();
 		Net->StartLocalServerAndPlay(LastPlayerName);
 	}
@@ -388,6 +425,7 @@ private:
 	void TriggerReplayLastMode()
 	{
 		if (Net == nullptr) return;
+		PendingLobbyChoice = EAnimalChoice::None;
 		LastRankedResults.Reset();
 		if (bLastWasSolo)
 		{
@@ -502,14 +540,14 @@ private:
 						.VAlign(VAlign_Center)
 						[
 							SNew(STextBlock)
-							.Font(Theme.FontBody(11.0f, true, 100))
+							.Font(Theme.FontBody(11.5f, true, 100))
 							.Text_Lambda([this]() -> FText
 							{
 								if (Net == nullptr) return FText::GetEmpty();
 								switch (Net->GetCurrentPhase())
 								{
 								case EGameMatchPhase::Matchmaking:  return FText::FromString(TEXT("STAGING ARENA"));
-								case EGameMatchPhase::Lobby:        return FText::FromString(TEXT("FIGHTER DRAFT"));
+								case EGameMatchPhase::Lobby:        return FText::FromString(TEXT("FIGHTER DRAFT   —   PICK A CONTENDER BELOW"));
 								case EGameMatchPhase::RoundResults: return FText::FromString(FString::Printf(TEXT("ROUND %d STANDINGS"), Net->GetCurrentRound()));
 								case EGameMatchPhase::FinalResults: return FText::FromString(TEXT("CHAMPIONSHIP PODIUM"));
 								case EGameMatchPhase::MatchFailed:  return FText::FromString(TEXT("MATCH HALTED"));
@@ -532,6 +570,25 @@ private:
 					.Padding(FMargin(16.0f, 7.0f))
 					[
 						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 14.0f, 0.0f)
+						[
+							SNew(STextBlock)
+							.Visibility_Lambda([this]()
+							{
+								return IsPhase(EGameMatchPhase::Lobby) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+							})
+							.Font(Theme.FontNumeric(15.0f, 40))
+							.Text_Lambda([this]() -> FText
+							{
+								if (Net == nullptr) return FText::GetEmpty();
+								if (Net->GetCachedPlayers().Num() <= 1)
+								{
+									return FText::FromString(TEXT("SOLO FREE PICK"));
+								}
+								return FText::FromString(FString::Printf(TEXT("%.0FS DRAFT"), FMath::Max(0.0f, Net->GetRemainingTimeSec())));
+							})
+							.ColorAndOpacity(IceBrawlerUI::Palette::PolarBrass)
+						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 14.0f, 0.0f)
 						[
 							SNew(STextBlock)
@@ -572,14 +629,14 @@ private:
 	TSharedRef<SWidget> BuildMainMenuScreen()
 	{
 		return SNew(SScaleBox)
+			.Visibility_Lambda([this]()
+			{
+				return IsInMainMenu() ? EVisibility::Visible : EVisibility::Collapsed;
+			})
 			.Stretch(EStretch::ScaleToFit)
 			.StretchDirection(EStretchDirection::DownOnly)
 			[
 				SNew(SBox)
-				.Visibility_Lambda([this]()
-				{
-					return IsInMainMenu() ? EVisibility::Visible : EVisibility::Collapsed;
-				})
 				.WidthOverride(456.0f)
 				[
 					SNew(SVerticalBox)
@@ -886,14 +943,14 @@ private:
 		}
 
 		return SNew(SScaleBox)
+			.Visibility_Lambda([this]()
+			{
+				return IsPhase(EGameMatchPhase::Matchmaking) ? EVisibility::Visible : EVisibility::Collapsed;
+			})
 			.Stretch(EStretch::ScaleToFit)
 			.StretchDirection(EStretchDirection::DownOnly)
 			[
 				SNew(SBox)
-				.Visibility_Lambda([this]()
-				{
-					return IsPhase(EGameMatchPhase::Matchmaking) ? EVisibility::Visible : EVisibility::Collapsed;
-				})
 				.WidthOverride(680.0f)
 				[
 					SNew(SBorder)
@@ -988,26 +1045,40 @@ private:
 	}
 
 	// =========================================================================
-	// AREA 2B — CHARACTER DRAFT LOBBY (5 Monoliths + Right Dossier)
+	// AREA 2B — CHARACTER DRAFT LOBBY (Open 3D Showcase Stage + Bottom Bar + Right Dossier)
 	// =========================================================================
-	TSharedRef<SWidget> BuildCardStatBar(const TCHAR* Label, float Ratio, EAnimalChoice Choice)
+	TSharedRef<SWidget> BuildDossierStatRow(const TCHAR* Label, int32 StatKind)
 	{
-		const float Clamped = FMath::Clamp(Ratio, 0.1f, 1.0f);
+		auto ResolveRatio = [this, StatKind]() -> float
+		{
+			const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(GetActiveLobbyChoice());
+			if (!Info) return 0.5f;
+			if (StatKind == 0) return Info->PowerRatio;
+			if (StatKind == 1) return Info->WeightRatio;
+			return Info->SpeedRatio;
+		};
+		auto ResolveMulText = [this, StatKind]() -> FText
+		{
+			const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(GetActiveLobbyChoice());
+			if (!Info) return FText::FromString(TEXT("--"));
+			const float Mul = (StatKind == 0) ? Info->PowerMul : ((StatKind == 1) ? Info->WeightMul : Info->SpeedMul);
+			return FText::FromString(FString::Printf(TEXT("%.2fX"), Mul));
+		};
+
 		return SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
 			[
-				SNew(SBox).WidthOverride(32.0f)
+				SNew(SBox).WidthOverride(48.0f)
 				[
 					SNew(STextBlock)
-					.Font(Theme.FontBody(8.5f, true, 60))
+					.Font(Theme.FontBody(10.0f, true, 70))
 					.Text(FText::FromString(Label))
-					.ColorAndOpacity(IceBrawlerUI::Palette::SlateAsh)
+					.ColorAndOpacity(IceBrawlerUI::Palette::CoolMist)
 				]
 			]
-			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
 			[
-				SNew(SBox)
-				.HeightOverride(4.0f)
+				SNew(SBox).HeightOverride(6.0f)
 				[
 					SNew(SOverlay)
 					+ SOverlay::Slot()
@@ -1019,68 +1090,101 @@ private:
 					+ SOverlay::Slot().HAlign(HAlign_Left)
 					[
 						SNew(SBox)
-						.WidthOverride(68.0f * Clamped)
+						.WidthOverride_Lambda([ResolveRatio]() -> FOptionalSize
+						{
+							return FOptionalSize(176.0f * FMath::Clamp(ResolveRatio(), 0.1f, 1.0f));
+						})
 						[
 							SNew(SBorder)
 							.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-							.BorderBackgroundColor_Lambda([this, Choice]() -> FSlateColor
-							{
-								const FClientPlayerView* Local = FindLocalPlayerView();
-								const bool bSelectedByMe = (Local != nullptr && Local->Animal == Choice);
-								return FSlateColor(bSelectedByMe ? IceBrawlerUI::Palette::PolarBrass : IceBrawlerUI::Palette::CoolMist);
-							})
+							.BorderBackgroundColor(IceBrawlerUI::Palette::PolarBrass)
 						]
 					]
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(SBox).WidthOverride(44.0f)
+				[
+					SNew(STextBlock)
+					.Justification(ETextJustify::Right)
+					.Font(Theme.FontNumeric(14.0f, 20))
+					.Text_Lambda(ResolveMulText)
+					.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
 				]
 			];
 	}
 
-	TSharedRef<SWidget> BuildHeroMonolithCard(const IceBrawlerUI::FAnimalRosterInfo& Info)
+	TSharedRef<SWidget> BuildLobbyCard(const IceBrawlerUI::FAnimalRosterInfo& Info, int32 RosterIdx)
 	{
-		const FSlateBrush* Portrait = Theme.GetPortraitBrush(Info.Choice);
+		const FSlateBrush* Portrait = SafePortraitBrush(Info.Choice);
+		auto IsThisSelected = [this, Choice = Info.Choice]() -> bool
+		{
+			return GetActiveLobbyChoice() == Choice;
+		};
+		auto IsThisHovered = [this, RosterIdx]() -> bool
+		{
+			return LobbyCardButtons[RosterIdx].IsValid() && LobbyCardButtons[RosterIdx]->IsHovered();
+		};
 
 		return SNew(SBox)
-			.WidthOverride(132.0f)
+			.WidthOverride(184.0f)
 			[
-				SNew(SBorder)
-				.BorderImage_Lambda([this, Choice = Info.Choice]() -> const FSlateBrush*
+				SAssignNew(LobbyCardButtons[RosterIdx], SButton)
+				.ButtonStyle(&Theme.CardButtonStyle)
+				.ClickMethod(EButtonClickMethod::MouseDown)
+				.IsFocusable(false)
+				.OnClicked_Lambda([this, Choice = Info.Choice]()
 				{
-					const FClientPlayerView* Local = FindLocalPlayerView();
-					if (Local != nullptr && Local->Animal == Choice)
-					{
-						return &Theme.PlateGoldActiveBrush;
-					}
-					if (FindAnimalOwner(Choice) != nullptr)
-					{
-						return &Theme.PlateSubBrush;
-					}
-					return &Theme.PlateGlassBrush;
+					SelectLobbyFighter(Choice);
+					return FReply::Handled();
 				})
-				.Padding(FMargin(2.0f))
 				[
-					SNew(SButton)
-					.ButtonStyle(&Theme.CardButtonStyle)
-					.OnClicked_Lambda([this, Choice = Info.Choice]()
+					SNew(SBorder)
+					.BorderImage_Lambda([this, Choice = Info.Choice, IsThisSelected, IsThisHovered]() -> const FSlateBrush*
 					{
-						if (Net != nullptr)
+						if (IsThisSelected() || IsThisHovered())
 						{
-							Net->SendSelectCharacter(Choice);
+							return &Theme.PlateGoldActiveBrush;
 						}
-						return FReply::Handled();
+						if (FindAnimalOwner(Choice) != nullptr)
+						{
+							return &Theme.PlateSubBrush;
+						}
+						return &Theme.PlateGlassBrush;
 					})
+					.Padding(FMargin(0.0f))
 					[
 						SNew(SVerticalBox)
 
-						// Full-bleed vignetted animal portrait
-						+ SVerticalBox::Slot()
-						.AutoHeight()
+						// Crisp 3px Top Edge Bar (Brass when active/hovered)
+						+ SVerticalBox::Slot().AutoHeight()
 						[
-							SNew(SBox)
-							.WidthOverride(128.0f)
-							.HeightOverride(146.0f)
+							SNew(SBox).HeightOverride(3.0f)
 							[
-								Portrait != nullptr
-									? StaticCastSharedRef<SWidget>(
+								SNew(SBorder)
+								.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+								.BorderBackgroundColor_Lambda([IsThisSelected, IsThisHovered]() -> FSlateColor
+								{
+									if (IsThisSelected()) return FSlateColor(IceBrawlerUI::Palette::PolarBrassBright);
+									if (IsThisHovered())  return FSlateColor(IceBrawlerUI::Palette::PolarBrass);
+									return FSlateColor(IceBrawlerUI::Palette::IceHairline);
+								})
+							]
+						]
+
+						// Square 96x96 Portrait Bust + Clear Labels (Zero clipped names!)
+						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(12.0f, 10.0f, 12.0f, 10.0f))
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
+							[
+								SNew(SBox).WidthOverride(92.0f).HeightOverride(92.0f)
+								[
+									SNew(SBorder)
+									.BorderImage(&Theme.PlateSubBrush)
+									.Padding(2.0f)
+									[
 										SNew(SImage)
 										.Image(Portrait)
 										.ColorAndOpacity_Lambda([this, Choice = Info.Choice]() -> FSlateColor
@@ -1091,84 +1195,52 @@ private:
 											return FSlateColor(bTakenByOther
 												? FLinearColor(0.45f, 0.50f, 0.58f, 0.45f)
 												: FLinearColor::White);
-										}))
-									: StaticCastSharedRef<SWidget>(
-										SNew(SBorder)
-										.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-										.BorderBackgroundColor(IceBrawlerUI::Palette::SlateRecessed))
+										})
+									]
+								]
 							]
-						]
-
-						// Selection accent rule
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							SNew(SBox).HeightOverride(2.0f)
+							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 							[
-								SNew(SBorder)
-								.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-								.BorderBackgroundColor_Lambda([this, Choice = Info.Choice]() -> FSlateColor
+								SNew(STextBlock)
+								.Font(Theme.FontDisplay(13.5f, 20))
+								.Text(FText::FromString(Info.Name))
+								.ColorAndOpacity_Lambda([IsThisSelected]() -> FSlateColor
 								{
-									const FClientPlayerView* Local = FindLocalPlayerView();
-									return FSlateColor((Local != nullptr && Local->Animal == Choice)
-										? IceBrawlerUI::Palette::PolarBrass
-										: IceBrawlerUI::Palette::IceHairline);
+									return FSlateColor(IsThisSelected() ? IceBrawlerUI::Palette::PolarBrassBright : IceBrawlerUI::Palette::FrostIvory);
 								})
 							]
-						]
-
-						// Name, Role & 3 Clean Stat Bars
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(10.0f, 9.0f, 10.0f, 10.0f))
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
+							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 1.0f, 0.0f, 6.0f)
 							[
 								SNew(STextBlock)
-								.Font(Theme.FontDisplay(12.0f, 20))
-								.Text(FText::FromString(Info.Name))
-								.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
-							]
-							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f, 0.0f, 9.0f)
-							[
-								SNew(STextBlock)
-								.Font(Theme.FontLight(9.5f))
+								.Font(Theme.FontLight(10.0f))
 								.Text(FText::FromString(Info.Role))
 								.ColorAndOpacity(IceBrawlerUI::Palette::CoolMist)
 							]
-							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
-							[
-								BuildCardStatBar(TEXT("PWR"), Info.PowerRatio, Info.Choice)
-							]
-							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
-							[
-								BuildCardStatBar(TEXT("MASS"), Info.WeightRatio, Info.Choice)
-							]
-							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-							[
-								BuildCardStatBar(TEXT("SPD"), Info.SpeedRatio, Info.Choice)
-							]
-							+ SVerticalBox::Slot().AutoHeight()
+							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 							[
 								SNew(STextBlock)
-								.Font(Theme.FontBody(9.5f, true, 60))
-								.Text_Lambda([this, Choice = Info.Choice]() -> FText
-								{
-									const FClientPlayerView* Owner = FindAnimalOwner(Choice);
-									if (Owner == nullptr)
-									{
-										return FText::FromString(TEXT("AVAILABLE"));
-									}
-									const int32 LocalId = Net ? Net->GetLocalPlayerId() : 0;
-									if (Owner->PlayerId == LocalId)
-									{
-										return FText::FromString(TEXT("SELECTED"));
-									}
-									return FText::FromString(Owner->PlayerName.Left(10));
-								})
-								.ColorAndOpacity_Lambda([this, Choice = Info.Choice]() -> FSlateColor
+								.Font(Theme.FontBody(9.5f, true, 80))
+								.Text_Lambda([this, Choice = Info.Choice, IsThisSelected]() -> FText
 								{
 									const FClientPlayerView* Owner = FindAnimalOwner(Choice);
 									const int32 LocalId = Net ? Net->GetLocalPlayerId() : 0;
 									if (Owner != nullptr && Owner->PlayerId == LocalId)
+									{
+										return FText::FromString(TEXT("LOCKED"));
+									}
+									if (Owner != nullptr)
+									{
+										return FText::FromString(Owner->PlayerName.Left(12));
+									}
+									return IsThisSelected()
+										? FText::FromString(TEXT("SELECTED"))
+										: FText::FromString(TEXT("CLICK TO PICK"));
+								})
+								.ColorAndOpacity_Lambda([this, Choice = Info.Choice, IsThisSelected]() -> FSlateColor
+								{
+									const FClientPlayerView* Owner = FindAnimalOwner(Choice);
+									const int32 LocalId = Net ? Net->GetLocalPlayerId() : 0;
+									if (IsThisSelected() || (Owner != nullptr && Owner->PlayerId == LocalId))
 									{
 										return FSlateColor(IceBrawlerUI::Palette::PolarBrass);
 									}
@@ -1229,7 +1301,11 @@ private:
 					{
 						if (Net != nullptr && SlotIdx < Net->GetCachedPlayers().Num())
 						{
-							const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(Net->GetCachedPlayers()[SlotIdx].Animal);
+							const FClientPlayerView& P = Net->GetCachedPlayers()[SlotIdx];
+							const EAnimalChoice Eff = (P.PlayerId == Net->GetLocalPlayerId() && P.Animal == EAnimalChoice::None)
+								? GetActiveLobbyChoice()
+								: P.Animal;
+							const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(Eff);
 							return Info ? FText::FromString(Info->Name) : FText::FromString(TEXT("Choosing"));
 						}
 						return FText::GetEmpty();
@@ -1241,15 +1317,15 @@ private:
 
 	TSharedRef<SWidget> BuildLobbyScreen()
 	{
-		TSharedRef<SHorizontalBox> MonolithsRow = SNew(SHorizontalBox);
+		TSharedRef<SHorizontalBox> CardsRow = SNew(SHorizontalBox);
 		const TArray<IceBrawlerUI::FAnimalRosterInfo>& Roster = IceBrawlerUI::GetAnimalRoster();
-		for (int32 i = 0; i < Roster.Num(); ++i)
+		for (int32 i = 0; i < Roster.Num() && i < 5; ++i)
 		{
-			MonolithsRow->AddSlot()
+			CardsRow->AddSlot()
 				.AutoWidth()
-				.Padding(i < Roster.Num() - 1 ? FMargin(0.0f, 0.0f, 10.0f, 0.0f) : FMargin(0.0f))
+				.Padding(i < Roster.Num() - 1 ? FMargin(0.0f, 0.0f, 12.0f, 0.0f) : FMargin(0.0f))
 				[
-					BuildHeroMonolithCard(Roster[i])
+					BuildLobbyCard(Roster[i], i)
 				];
 		}
 
@@ -1259,203 +1335,178 @@ private:
 			RosterRows->AddSlot().AutoHeight()[ BuildLobbyRosterLine(i) ];
 		}
 
-		return SNew(SScaleBox)
-			.Stretch(EStretch::ScaleToFit)
-			.StretchDirection(EStretchDirection::DownOnly)
+		// Edge-framed composition: Center-left 3D ice stage stays completely clear for the live 3D brawler!
+		return SNew(SOverlay)
+			.Visibility_Lambda([this]()
+			{
+				return IsPhase(EGameMatchPhase::Lobby) ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
+			})
+
+			// Right-Anchored Fighter Dossier & Launch Plate
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Right)
+			.VAlign(VAlign_Center)
+			.Padding(FMargin(0.0f, 0.0f, 0.0f, 175.0f))
 			[
-				SNew(SBox)
-				.Visibility_Lambda([this]()
-				{
-					return IsPhase(EGameMatchPhase::Lobby) ? EVisibility::Visible : EVisibility::Collapsed;
-				})
+				SNew(SScaleBox)
+				.Stretch(EStretch::ScaleToFit)
+				.StretchDirection(EStretchDirection::DownOnly)
 				[
-					SNew(SHorizontalBox)
-
-					// Left: 5 Hero Monoliths + concise prompt
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
-					.Padding(0.0f, 0.0f, 18.0f, 0.0f)
+					SNew(SBox)
+					.WidthOverride(344.0f)
 					[
-						SNew(SVerticalBox)
-						+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 12.0f)
+						SNew(SBorder)
+						.BorderImage(&Theme.PlateGlassBrush)
+						.Padding(FMargin(22.0f, 20.0f))
 						[
-							SNew(STextBlock)
-							.Font(Theme.FontDisplay(24.0f, 40))
-							.Text(FText::FromString(TEXT("CHOOSE YOUR BRAWLER")))
-							.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
-						]
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							MonolithsRow
-						]
-					]
+							SNew(SVerticalBox)
 
-					// Right: Fighter Dossier & Launch Plate
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
-					[
-						SNew(SBox)
-						.WidthOverride(336.0f)
-						[
-							SNew(SBorder)
-							.BorderImage(&Theme.PlateGlassBrush)
-							.Padding(FMargin(22.0f, 20.0f))
+							// Active Fighter Title & Status
+							+ SVerticalBox::Slot().AutoHeight()
 							[
-								SNew(SVerticalBox)
-
-								// Selected fighter header + clock
-								+ SVerticalBox::Slot().AutoHeight()
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 12.0f, 0.0f)
-									[
-										SNew(SBox).WidthOverride(64.0f).HeightOverride(64.0f)
-										[
-											SNew(SBorder)
-											.BorderImage(&Theme.PlateSubBrush)
-											.Padding(2.0f)
-											[
-												SNew(SImage)
-												.Image_Lambda([this]() -> const FSlateBrush*
-												{
-													const FClientPlayerView* Local = FindLocalPlayerView();
-													return SafePortraitBrush(Local ? Local->Animal : EAnimalChoice::PolarBear);
-												})
-											]
-										]
-									]
-									+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-									[
-										SNew(SVerticalBox)
-										+ SVerticalBox::Slot().AutoHeight()
-										[
-											SNew(STextBlock)
-											.Font(Theme.FontDisplay(18.0f, 20))
-											.Text_Lambda([this]() -> FText
-											{
-												const FClientPlayerView* Local = FindLocalPlayerView();
-												const IceBrawlerUI::FAnimalRosterInfo* Info = Local ? IceBrawlerUI::FindAnimalInfo(Local->Animal) : nullptr;
-												return Info ? FText::FromString(Info->Name) : FText::FromString(TEXT("Select Fighter"));
-											})
-											.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
-										]
-										+ SVerticalBox::Slot().AutoHeight()
-										[
-											SNew(STextBlock)
-											.Font(Theme.FontBody(10.5f, true, 60))
-											.Text_Lambda([this]() -> FText
-											{
-												const FClientPlayerView* Local = FindLocalPlayerView();
-												const IceBrawlerUI::FAnimalRosterInfo* Info = Local ? IceBrawlerUI::FindAnimalInfo(Local->Animal) : nullptr;
-												return Info ? FText::FromString(Info->Role) : FText::FromString(TEXT("Unassigned"));
-											})
-											.ColorAndOpacity(IceBrawlerUI::Palette::PolarBrass)
-										]
-									]
-									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+									SNew(SVerticalBox)
+									+ SVerticalBox::Slot().AutoHeight()
 									[
 										SNew(STextBlock)
-										.Font(Theme.FontNumeric(28.0f, 20))
+										.Font(Theme.FontDisplay(22.0f, 20))
 										.Text_Lambda([this]() -> FText
 										{
-											return FText::FromString(FString::Printf(TEXT("%.0fS"), Net ? FMath::Max(0.0f, Net->GetRemainingTimeSec()) : 0.0f));
+											const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(GetActiveLobbyChoice());
+											return Info ? FText::FromString(Info->Name) : FText::FromString(TEXT("Polar Bear"));
+										})
+										.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
+									]
+									+ SVerticalBox::Slot().AutoHeight()
+									[
+										SNew(STextBlock)
+										.Font(Theme.FontBody(11.0f, true, 60))
+										.Text_Lambda([this]() -> FText
+										{
+											const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(GetActiveLobbyChoice());
+											return Info ? FText::FromString(Info->Role) : FText::GetEmpty();
 										})
 										.ColorAndOpacity(IceBrawlerUI::Palette::PolarBrass)
 									]
 								]
-
-								// Concise Tactical Profile
-								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 14.0f, 0.0f, 10.0f)
+								+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 								[
 									SNew(STextBlock)
-									.AutoWrapText(true)
-									.Font(Theme.FontLight(11.0f))
+									.Font(Theme.FontNumeric(14.0f, 40))
 									.Text_Lambda([this]() -> FText
 									{
 										const FClientPlayerView* Local = FindLocalPlayerView();
-										const IceBrawlerUI::FAnimalRosterInfo* Info = Local ? IceBrawlerUI::FindAnimalInfo(Local->Animal) : nullptr;
-										return Info
-											? FText::FromString(Info->TacticalNote)
-											: FText::FromString(TEXT("Click any brawler card on the left to inspect combat multipliers and lock your pick."));
+										return (Local && Local->Animal != EAnimalChoice::None)
+											? FText::FromString(TEXT("LOCKED"))
+											: FText::FromString(TEXT("READY"));
 									})
-									.ColorAndOpacity(IceBrawlerUI::Palette::CoolMist)
+									.ColorAndOpacity(IceBrawlerUI::Palette::StatusHealthy)
 								]
+							]
 
-								// Authoritative Physics Multipliers
-								+ SVerticalBox::Slot().AutoHeight()
+							// Concise Tactical Profile
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 12.0f, 0.0f, 12.0f)
+							[
+								SNew(STextBlock)
+								.AutoWrapText(true)
+								.Font(Theme.FontLight(11.0f))
+								.Text_Lambda([this]() -> FText
+								{
+									const IceBrawlerUI::FAnimalRosterInfo* Info = IceBrawlerUI::FindAnimalInfo(GetActiveLobbyChoice());
+									return Info ? FText::FromString(Info->TacticalNote) : FText::GetEmpty();
+								})
+								.ColorAndOpacity(IceBrawlerUI::Palette::CoolMist)
+							]
+
+							// Clean Stat Bars + Exact Multipliers
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(SBorder)
+								.BorderImage(&Theme.PlateSubBrush)
+								.Padding(FMargin(12.0f, 10.0f))
 								[
-									SNew(SBorder)
-									.BorderImage(&Theme.PlateSubBrush)
-									.Padding(FMargin(12.0f, 8.0f))
+									SNew(SVerticalBox)
+									+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)[ BuildDossierStatRow(TEXT("FORCE"), 0) ]
+									+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)[ BuildDossierStatRow(TEXT("MASS"), 1) ]
+									+ SVerticalBox::Slot().AutoHeight()[ BuildDossierStatRow(TEXT("SPEED"), 2) ]
+								]
+							]
+
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								BuildHairline(14.0f, 10.0f)
+							]
+
+							// Roster Summary
+							+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 14.0f)
+							[
+								RosterRows
+							]
+
+							// Primary Start + Leave Actions
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+								[
+									SNew(SButton)
+									.ButtonStyle(&Theme.BrassButtonStyle)
+									.ClickMethod(EButtonClickMethod::MouseDown)
+									.IsFocusable(false)
+									.HAlign(HAlign_Center)
+									.OnClicked_Lambda([this]()
+									{
+										if (Net != nullptr)
+										{
+											Net->SendSelectCharacter(GetActiveLobbyChoice());
+											Net->SendForceStartMatch();
+										}
+										return FReply::Handled();
+									})
 									[
 										SNew(STextBlock)
-										.Font(Theme.FontNumeric(14.0f, 40))
-										.Text_Lambda([this]() -> FText
-										{
-											const FClientPlayerView* Local = FindLocalPlayerView();
-											const IceBrawlerUI::FAnimalRosterInfo* Info = Local ? IceBrawlerUI::FindAnimalInfo(Local->Animal) : nullptr;
-											if (!Info) return FText::FromString(TEXT("FORCE --   |   MASS --   |   SPD --"));
-											return FText::FromString(FString::Printf(TEXT("%.2fX FORCE   |   %.2fX MASS   |   %.2fX SPD"),
-												Info->PowerMul, Info->WeightMul, Info->SpeedMul));
-										})
-										.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
+										.Font(Theme.FontBody(12.5f, true, 85))
+										.Text(FText::FromString(TEXT("START MATCH")))
+										.ColorAndOpacity(IceBrawlerUI::Palette::BrassInk)
 									]
 								]
-
-								+ SVerticalBox::Slot().AutoHeight()
+								+ SHorizontalBox::Slot().AutoWidth()
 								[
-									BuildHairline(14.0f, 10.0f)
-								]
-
-								// Roster Summary
-								+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 14.0f)
-								[
-									RosterRows
-								]
-
-								// Actions
-								+ SVerticalBox::Slot().AutoHeight()
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+									SNew(SButton)
+									.ButtonStyle(&Theme.DangerGhostButtonStyle)
+									.ClickMethod(EButtonClickMethod::MouseDown)
+									.IsFocusable(false)
+									.OnClicked_Lambda([this]()
+									{
+										PendingLobbyChoice = EAnimalChoice::None;
+										if (Net != nullptr) Net->DisconnectFromServer();
+										return FReply::Handled();
+									})
 									[
-										SNew(SButton)
-										.ButtonStyle(&Theme.BrassButtonStyle)
-										.HAlign(HAlign_Center)
-										.OnClicked_Lambda([this]()
-										{
-											if (Net != nullptr) Net->SendForceStartMatch();
-											return FReply::Handled();
-										})
-										[
-											SNew(STextBlock)
-											.Font(Theme.FontBody(12.0f, true, 80))
-											.Text(FText::FromString(TEXT("START ROUND")))
-											.ColorAndOpacity(IceBrawlerUI::Palette::BrassInk)
-										]
-									]
-									+ SHorizontalBox::Slot().AutoWidth()
-									[
-										SNew(SButton)
-										.ButtonStyle(&Theme.DangerGhostButtonStyle)
-										.OnClicked_Lambda([this]()
-										{
-											if (Net != nullptr) Net->DisconnectFromServer();
-											return FReply::Handled();
-										})
-										[
-											SNew(STextBlock)
-											.Font(Theme.FontBody(11.0f, true, 70))
-											.Text(FText::FromString(TEXT("LEAVE")))
-											.ColorAndOpacity(IceBrawlerUI::Palette::StatusDanger)
-										]
+										SNew(STextBlock)
+										.Font(Theme.FontBody(11.0f, true, 70))
+										.Text(FText::FromString(TEXT("LEAVE")))
+										.ColorAndOpacity(IceBrawlerUI::Palette::StatusDanger)
 									]
 								]
 							]
 						]
 					]
+				]
+			]
+
+			// Bottom Dock: 5 Spacious Selectable Contender Cards
+			+ SOverlay::Slot()
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Bottom)
+			[
+				SNew(SScaleBox)
+				.Stretch(EStretch::ScaleToFit)
+				.StretchDirection(EStretchDirection::DownOnly)
+				[
+					CardsRow
 				]
 			];
 	}
@@ -2216,15 +2267,15 @@ private:
 		}
 
 		return SNew(SScaleBox)
+			.Visibility_Lambda([this]()
+			{
+				return (IsPhase(EGameMatchPhase::RoundResults) || IsPhase(EGameMatchPhase::FinalResults))
+					? EVisibility::Visible : EVisibility::Collapsed;
+			})
 			.Stretch(EStretch::ScaleToFit)
 			.StretchDirection(EStretchDirection::DownOnly)
 			[
 				SNew(SBox)
-				.Visibility_Lambda([this]()
-				{
-					return (IsPhase(EGameMatchPhase::RoundResults) || IsPhase(EGameMatchPhase::FinalResults))
-						? EVisibility::Visible : EVisibility::Collapsed;
-				})
 				.WidthOverride(740.0f)
 				[
 					SNew(SBorder)
@@ -2478,14 +2529,14 @@ private:
 	TSharedRef<SWidget> BuildMatchFailedScreen()
 	{
 		return SNew(SScaleBox)
+			.Visibility_Lambda([this]()
+			{
+				return IsPhase(EGameMatchPhase::MatchFailed) ? EVisibility::Visible : EVisibility::Collapsed;
+			})
 			.Stretch(EStretch::ScaleToFit)
 			.StretchDirection(EStretchDirection::DownOnly)
 			[
 				SNew(SBox)
-				.Visibility_Lambda([this]()
-				{
-					return IsPhase(EGameMatchPhase::MatchFailed) ? EVisibility::Visible : EVisibility::Collapsed;
-				})
 				.WidthOverride(480.0f)
 				[
 					SNew(SBorder)
@@ -2583,6 +2634,8 @@ private:
 	APlayerController* PC = nullptr;
 	TSharedPtr<SEditableTextBox> IpTextBox;
 	TSharedPtr<SEditableTextBox> NameTextBox;
+	TSharedPtr<SButton> LobbyCardButtons[5];
+	EAnimalChoice PendingLobbyChoice = EAnimalChoice::None;
 
 	bool bLastWasSolo = false;
 	FString LastServerIp = TEXT("127.0.0.1");
