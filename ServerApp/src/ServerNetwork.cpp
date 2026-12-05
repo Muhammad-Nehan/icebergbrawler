@@ -308,6 +308,35 @@ namespace IceBrawlerServer
 				continue;
 			}
 
+			if (bAllowLanDiscovery &&
+				static_cast<IceBrawlerNet::EMessageType>(Header.MessageType) == IceBrawlerNet::EMessageType::UdpLanDiscoverReq)
+			{
+				IceBrawlerDSA::TCustomDynamicArray<uint8_t> AckBuf;
+				if (IceBrawlerNet::FPacketSerializer::Serialize(
+						IceBrawlerNet::EMessageType::UdpLanDiscoverAck,
+						0,
+						ServerSeqCounter++,
+						0,
+						nullptr,
+						0,
+						AckBuf))
+				{
+					const int Sent = sendto(
+						UdpSocket,
+						reinterpret_cast<const char*>(AckBuf.RawData()),
+						static_cast<int>(AckBuf.Size()),
+						0,
+						reinterpret_cast<const sockaddr*>(&SenderAddr),
+						sizeof(SenderAddr));
+					if (Sent > 0)
+					{
+						Stats.PacketsSent++;
+						Stats.BytesSent += static_cast<uint64_t>(Sent);
+					}
+				}
+				continue;
+			}
+
 			FServerPlayer* Player = FindPlayer(Header.PlayerId);
 			if (Player == nullptr)
 			{

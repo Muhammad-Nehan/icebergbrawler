@@ -24,6 +24,7 @@ namespace IceBrawlerServer
 		sockaddr_in UdpAddr{};
 		bool HasUdpAddr = false;
 		bool IsConnected = true;
+		bool NameValidated = false;
 		uint32_t LastUdpInputSeq = 0;
 		uint32_t LastTcpSeq = 0;
 		double LastHeartbeatTime = 0.0;
@@ -48,6 +49,9 @@ namespace IceBrawlerServer
 		uint8_t Health = 100;
 		bool IsEliminated = false;
 		double EliminationTime = 0.0;
+		float Stamina = 100.0f;
+		bool IsExhausted = false;
+		double StaminaRegenResumeTime = 0.0;
 		IceBrawlerNet::EActionState ActionState = IceBrawlerNet::EActionState::Idle;
 
 		// Latest validated input & edge/buffer helpers
@@ -67,7 +71,6 @@ namespace IceBrawlerServer
 		double DodgeCooldownEnd = 0.0;
 		double DodgeActiveEnd = 0.0;
 		double SprintChargeCooldownEnd = 0.0;
-		double ObstacleBounceCooldownEnd = 0.0;
 		double HitstunEnd = 0.0;
 		double KnockdownEnd = 0.0;
 		double ActionAnimEnd = 0.0;

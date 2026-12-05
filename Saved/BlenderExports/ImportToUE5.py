@@ -1,5 +1,6 @@
 import importlib
 import json
+import math
 import os
 import sys
 import unreal
@@ -70,7 +71,7 @@ def apply_animal_materials(name):
         if base in tex_cache:
             return tex_cache[base]
 
-        tname = "T_" + _safe_name(os.path.splitext(base)[0])
+        tname = _safe_name(os.path.splitext(base)[0])
         ue_path = f"{tex_ue_dir}/{tname}"
         t = unreal.AssetImportTask()
         t.filename = local_png
@@ -81,12 +82,20 @@ def apply_animal_materials(name):
         t.save = True
         asset_tools.import_asset_tasks([t])
 
-        tex_obj = eal.load_asset(ue_path)
+        imported_paths = list(t.get_editor_property("imported_object_paths") or [])
+        resolved_path = imported_paths[0] if imported_paths else ue_path
+        tex_obj = eal.load_asset(resolved_path) or eal.load_asset(ue_path)
         if tex_obj:
-            tex_obj.set_editor_property("srgb", not is_orm)
             tex_obj.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
-            eal.save_asset(ue_path)
+            tex_obj.set_editor_property("srgb", not is_orm)
+            try:
+                tex_obj.post_edit_change()
+            except Exception:
+                pass
+            eal.save_loaded_asset(tex_obj, only_if_is_dirty=False)
             tex_cache[base] = tex_obj
+        else:
+            unreal.log_warning(f"Failed to load imported texture {local_png} at {resolved_path}")
         return tex_obj
 
     skm = eal.load_asset(skm_path)
@@ -100,6 +109,26 @@ def apply_animal_materials(name):
     skm.set_editor_property("materials", cur_mats)
     eal.save_asset(skm_path)
 
+    def create_translucent_rim_material(mat_asset_name, col, em, opacity):
+        mat_path = f"{mat_ue_dir}/{mat_asset_name}"
+        if eal.does_asset_exist(mat_path):
+            eal.delete_asset(mat_path)
+        mat = asset_tools.create_asset(mat_asset_name, mat_ue_dir, unreal.Material, mat_factory)
+        mat.set_editor_property("used_with_skeletal_mesh", True)
+        mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+        c_node = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, -100)
+        c_node.set_editor_property("constant", unreal.LinearColor(col[0], col[1], col[2], 1.0))
+        mel.connect_material_property(c_node, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        e_node = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, 60)
+        e_node.set_editor_property("constant", unreal.LinearColor(em[0], em[1], em[2], 1.0))
+        mel.connect_material_property(e_node, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        o_node = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -300, 200)
+        o_node.set_editor_property("r", float(opacity))
+        mel.connect_material_property(o_node, "", unreal.MaterialProperty.MP_OPACITY)
+        mel.recompile_material(mat)
+        eal.save_asset(mat_path)
+        return mat
+
     # 2. Build clean PBR shader per manifest entry
     built_by_name = {}
     built_by_slot = {}
@@ -109,28 +138,21 @@ def apply_animal_materials(name):
         norm_slot_name = raw_slot_name.replace(".", "_")
         mat_asset_name = f"M_{name}_{_safe_name(norm_slot_name)}"
         mat_path = f"{mat_ue_dir}/{mat_asset_name}"
-
-        if eal.does_asset_exist(mat_path):
-            eal.delete_asset(mat_path)
-
-        mat = asset_tools.create_asset(mat_asset_name, mat_ue_dir, unreal.Material, mat_factory)
-        mat.set_editor_property("used_with_skeletal_mesh", True)
         entry_type = entry.get("type", "pbr")
 
         if entry_type == "translucent_rim":
-            mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-            col = entry.get("color", [1.0, 1.0, 1.0])
-            em = entry.get("emissive", [0.15, 0.15, 0.15])
-            c_node = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, -100)
-            c_node.set_editor_property("constant", unreal.LinearColor(col[0], col[1], col[2], 1.0))
-            mel.connect_material_property(c_node, "", unreal.MaterialProperty.MP_BASE_COLOR)
-            e_node = mel.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -300, 60)
-            e_node.set_editor_property("constant", unreal.LinearColor(em[0], em[1], em[2], 1.0))
-            mel.connect_material_property(e_node, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-            o_node = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -300, 200)
-            o_node.set_editor_property("r", float(entry.get("opacity", 0.12)))
-            mel.connect_material_property(o_node, "", unreal.MaterialProperty.MP_OPACITY)
+            mat = create_translucent_rim_material(
+                mat_asset_name,
+                entry.get("color", [1.0, 1.0, 1.0]),
+                entry.get("emissive", [0.15, 0.15, 0.15]),
+                float(entry.get("opacity", 0.12)),
+            )
         else:
+            if eal.does_asset_exist(mat_path):
+                eal.delete_asset(mat_path)
+
+            mat = asset_tools.create_asset(mat_asset_name, mat_ue_dir, unreal.Material, mat_factory)
+            mat.set_editor_property("used_with_skeletal_mesh", True)
             col = entry.get("color", [0.8, 0.8, 0.8])
             rough = float(entry.get("roughness", 0.55))
             metal = float(entry.get("metallic", 0.0))
@@ -193,22 +215,26 @@ def apply_animal_materials(name):
                 em_node.set_editor_property("constant", unreal.LinearColor(em[0], em[1], em[2], 1.0))
                 mel.connect_material_property(em_node, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
-        mel.recompile_material(mat)
-        eal.save_asset(mat_path)
+            mel.recompile_material(mat)
+            eal.save_asset(mat_path)
+
         built_by_name[raw_slot_name] = mat
         built_by_name[norm_slot_name] = mat
         built_by_slot[slot_idx] = mat
 
-    # 3. Assign newly built materials onto SKM_<Name>
+    # 3. Assign newly built materials onto SKM_<Name> (and fill any manifest-omitted slots such as Material_8)
     cur_mats = list(skm.get_editor_property("materials"))
     for i, sm in enumerate(cur_mats):
         sname = str(sm.get_editor_property("material_slot_name"))
         m_obj = built_by_name.get(sname) or built_by_name.get(sname.replace(".", "_")) or built_by_slot.get(i)
-        if m_obj is not None:
-            sm.set_editor_property("material_interface", m_obj)
+        if m_obj is None:
+            fallback_name = f"M_{name}_{_safe_name(sname.replace('.', '_'))}"
+            m_obj = create_translucent_rim_material(fallback_name, [1.0, 1.0, 1.0], [0.15, 0.15, 0.15], 0.12)
+            unreal.log(f"Created fallback translucent_rim material {fallback_name} for {name} slot {i} ({sname})")
+        sm.set_editor_property("material_interface", m_obj)
     skm.set_editor_property("materials", cur_mats)
     eal.save_asset(skm_path)
-    unreal.log(f"Applied {len(built_by_slot)} colored PBR materials + textures onto {skm_path}")
+    unreal.log(f"Applied {len(cur_mats)} colored PBR materials + textures onto {skm_path}")
 
 
 def restore_all_animal_materials():
@@ -216,6 +242,173 @@ def restore_all_animal_materials():
         apply_animal_materials(animal)
     eal.save_directory("/Game/Animals", only_if_is_dirty=False, recursive=True)
     unreal.log("ALL 5 ANIMAL MATERIALS RESTORED AND SAVED!")
+
+
+def fix_animation_root_scale(name):
+    """Ensure bone 0 animated scale matches SKM_<Name> ref-pose scale across all 13 animations."""
+    dest_dir = f"/Game/Animals/{name}"
+    anim_dest = f"{dest_dir}/Animations"
+    skm_obj = eal.load_asset(f"{dest_dir}/SKM_{name}")
+    if skm_obj is None:
+        return
+
+    mod = unreal.SkeletonModifier()
+    mod.set_skeletal_mesh(skm_obj)
+    bnames = mod.get_all_bone_names()
+    if not bnames:
+        return
+    bone0 = str(bnames[0])
+    ref_scale = mod.get_bone_transform(bone0, False).scale3d
+
+    for anim_name in ANIM_NAMES:
+        anim_path = f"{anim_dest}/A_{name}_{anim_name}"
+        seq = eal.load_asset(anim_path)
+        if seq is None:
+            continue
+        nf = unreal.AnimationLibrary.get_num_frames(seq)
+        if nf <= 0:
+            continue
+        p0 = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, bone0, 0, False)
+        hips_p0 = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Hips", 0, False)
+        anim_scale = p0.scale3d
+        if abs(anim_scale.x - ref_scale.x) > 0.5 or abs(anim_scale.y - ref_scale.y) > 0.5 or abs(anim_scale.z - ref_scale.z) > 0.5:
+            pos_keys = []
+            rot_keys = []
+            scl_keys = []
+            for f in range(nf):
+                pf = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, bone0, f, False)
+                pos_keys.append(pf.translation)
+                rot_keys.append(pf.rotation)
+                scl_keys.append(ref_scale)
+            ctrl = seq.controller
+            ctrl.open_bracket("FixRootScale", False)
+            ctrl.set_bone_track_keys(bone0, pos_keys, rot_keys, scl_keys, False)
+            ctrl.close_bracket(False)
+            eal.save_asset(anim_path)
+            p_after = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, bone0, 0, False)
+            unreal.log(
+                f"Fixed {name}_{anim_name} {bone0} scale: {anim_scale.x:.3f} -> {p_after.scale3d.x:.3f} "
+                f"(ref={ref_scale.x:.3f}, Hips.y={hips_p0.translation.y:.3f})"
+            )
+        else:
+            unreal.log(
+                f"Verified {name}_{anim_name} {bone0}.s={anim_scale.x:.3f} "
+                f"(ref={ref_scale.x:.3f}, Hips.y={hips_p0.translation.y:.3f})"
+            )
+
+
+def _q_inv(q):
+    return unreal.Quat(-q.x, -q.y, -q.z, q.w)
+
+
+def _eval_chain(mod, seq, frame, chain, overrides=None):
+    tf = unreal.Transform()
+    for b in chain:
+        if overrides and b in overrides:
+            ltf = overrides[b]
+        elif seq is None:
+            ltf = mod.get_bone_transform(b, False)
+        else:
+            ltf = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, b, frame, False)
+        tf = ltf * tf
+    return tf
+
+
+def _write_bone_track(seq, bone_name, transforms):
+    pos_keys = [tf.translation for tf in transforms]
+    rot_keys = [tf.rotation for tf in transforms]
+    scl_keys = [tf.scale3d for tf in transforms]
+    ctrl = seq.controller
+    ctrl.open_bracket("FixTiltedFoot", False)
+    ctrl.set_bone_track_keys(bone_name, pos_keys, rot_keys, scl_keys, False)
+    ctrl.close_bracket(False)
+
+
+def fix_tilted_foot_animations(name):
+    """Straighten the twisted/tilted right leg/foot in Idle/Defend/Dodge/Jump and level sole roll in Punch."""
+    dest_dir = f"/Game/Animals/{name}"
+    anim_dest = f"{dest_dir}/Animations"
+    skm_obj = eal.load_asset(f"{dest_dir}/SKM_{name}")
+    if skm_obj is None:
+        return
+
+    mod = unreal.SkeletonModifier()
+    mod.set_skeletal_mesh(skm_obj)
+    bnames = mod.get_all_bone_names()
+    if not bnames:
+        return
+    bone0 = str(bnames[0])
+
+    chain_L = [bone0, "Root", "Hips", "Thigh_L", "Shin_L", "Foot_L"]
+    chain_R = [bone0, "Root", "Hips", "Thigh_R", "Shin_R", "Foot_R"]
+    q_foot_ref_w = _eval_chain(mod, None, 0, chain_R).rotation
+
+    for anim_name in ("Idle", "Defend", "Dodge", "Jump"):
+        anim_path = f"{anim_dest}/A_{name}_{anim_name}"
+        seq = eal.load_asset(anim_path)
+        if seq is None:
+            continue
+        nf = unreal.AnimationLibrary.get_num_frames(seq)
+        if nf <= 0:
+            continue
+
+        thR_tfs, shR_tfs, ftR_tfs = [], [], []
+        for f in range(nf):
+            hips_r = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Hips", f, False).rotation.rotator()
+            thL_r = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Thigh_L", f, False).rotation.rotator()
+            shL_r = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Shin_L", f, False).rotation.rotator()
+
+            thR_orig = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Thigh_R", f, False)
+            shR_orig = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Shin_R", f, False)
+            ftR_orig = unreal.AnimationLibrary.get_bone_pose_for_frame(seq, "Foot_R", f, False)
+
+            thR_tf = unreal.Transform(
+                thR_orig.translation,
+                unreal.Rotator(pitch=-hips_r.pitch, yaw=0.0, roll=thL_r.roll),
+                thR_orig.scale3d,
+            )
+            shR_tf = unreal.Transform(
+                shR_orig.translation,
+                unreal.Rotator(pitch=0.0, yaw=0.0, roll=shL_r.roll),
+                shR_orig.scale3d,
+            )
+            q_shin_w = _eval_chain(
+                mod, seq, f, chain_R[:-1], overrides={"Thigh_R": thR_tf, "Shin_R": shR_tf}
+            ).rotation
+            q_ftR_loc = _q_inv(q_shin_w) * q_foot_ref_w
+            ftR_tf = unreal.Transform(ftR_orig.translation, q_ftR_loc.rotator(), ftR_orig.scale3d)
+
+            thR_tfs.append(thR_tf)
+            shR_tfs.append(shR_tf)
+            ftR_tfs.append(ftR_tf)
+
+        _write_bone_track(seq, "Thigh_R", thR_tfs)
+        _write_bone_track(seq, "Shin_R", shR_tfs)
+        _write_bone_track(seq, "Foot_R", ftR_tfs)
+        eal.save_asset(anim_path)
+        unreal.log(f"Fixed tilted right foot/leg on {name}_{anim_name} ({nf} frames)")
+
+    # Level sideways sole roll on both feet in Punch while preserving world yaw
+    punch_path = f"{anim_dest}/A_{name}_Punch"
+    punch_seq = eal.load_asset(punch_path)
+    if punch_seq is not None:
+        nf = unreal.AnimationLibrary.get_num_frames(punch_seq)
+        if nf > 0:
+            ftL_tfs, ftR_tfs = [], []
+            for f in range(nf):
+                for chain_side, foot_bone, out_list in ((chain_L, "Foot_L", ftL_tfs), (chain_R, "Foot_R", ftR_tfs)):
+                    ft_orig = unreal.AnimationLibrary.get_bone_pose_for_frame(punch_seq, foot_bone, f, False)
+                    tf_foot_w = _eval_chain(mod, punch_seq, f, chain_side)
+                    q_shin_w = _eval_chain(mod, punch_seq, f, chain_side[:-1]).rotation
+                    y_axis = tf_foot_w.rotation.get_axis_y()
+                    yaw_deg = math.degrees(math.atan2(y_axis.x, -y_axis.y))
+                    q_target = unreal.Rotator(pitch=0.0, yaw=yaw_deg, roll=0.0).quaternion() * q_foot_ref_w
+                    q_loc = _q_inv(q_shin_w) * q_target
+                    out_list.append(unreal.Transform(ft_orig.translation, q_loc.rotator(), ft_orig.scale3d))
+            _write_bone_track(punch_seq, "Foot_L", ftL_tfs)
+            _write_bone_track(punch_seq, "Foot_R", ftR_tfs)
+            eal.save_asset(punch_path)
+            unreal.log(f"Leveled foot sole roll on {name}_Punch ({nf} frames)")
 
 
 def import_animal(name):
@@ -242,9 +435,10 @@ def import_animal(name):
     skm_opts.import_as_skeletal = True
     skm_opts.import_animations = False
     skm_opts.import_materials = True
-    skm_opts.import_textures = True
+    skm_opts.import_textures = False
     skm_opts.create_physics_asset = True
     skm_opts.mesh_type_to_import = unreal.FBXImportType.FBXIT_SKELETAL_MESH
+    skm_opts.skeletal_mesh_import_data.convert_scene_unit = True
     skm_task.options = skm_opts
 
     asset_tools.import_asset_tasks([skm_task])
@@ -279,10 +473,13 @@ def import_animal(name):
         a_opts.import_textures = False
         a_opts.skeleton = skeleton
         a_opts.mesh_type_to_import = unreal.FBXImportType.FBXIT_ANIMATION
+        a_opts.anim_sequence_import_data.convert_scene_unit = True
         t.options = a_opts
         anim_tasks.append(t)
 
     asset_tools.import_asset_tasks(anim_tasks)
+    fix_animation_root_scale(name)
+    fix_tilted_foot_animations(name)
     apply_animal_materials(name)
     unreal.log(f"Imported {name} + textures/materials + {len(anim_tasks)} animations")
 

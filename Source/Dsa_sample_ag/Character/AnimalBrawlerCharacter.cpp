@@ -2,17 +2,37 @@
 #include "Arena/IcebergArenaActor.h"
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Widgets/SWindow.h"
+
+static bool IsLocalPieViewportActive(UWorld* World)
+{
+	if (World == nullptr || World->WorldType != EWorldType::PIE || !FSlateApplication::IsInitialized())
+	{
+		return true;
+	}
+	UGameViewportClient* GVC = World->GetGameViewport();
+	TSharedPtr<SWindow> MyWin = GVC ? GVC->GetWindow() : nullptr;
+	if (!MyWin.IsValid())
+	{
+		return true;
+	}
+	return MyWin == FSlateApplication::Get().GetActiveTopLevelWindow();
+}
 
 AAnimalBrawlerCharacter::AAnimalBrawlerCharacter()
 {
@@ -38,26 +58,16 @@ AAnimalBrawlerCharacter::AAnimalBrawlerCharacter()
 	GetMesh()->SetRelativeLocation(FVector::ZeroVector);
 	GetMesh()->SetRelativeRotation(FRotator(0.0f, -90.0f, 0.0f));
 	GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	GetMesh()->SetBoundsScale(2.0f);
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
-	// Glowing icy foot-halo visible when guarding (Defend stance)
+	// Guard aura mesh subobject kept hidden (guard stance is conveyed by the animation & HUD)
 	GuardAuraMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("GuardAuraMesh"));
 	GuardAuraMesh->SetupAttachment(GetCapsuleComponent());
-	GuardAuraMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -86.0f));
-	GuardAuraMesh->SetRelativeScale3D(FVector(1.55f, 1.55f, 0.045f));
 	GuardAuraMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GuardAuraMesh->SetCastShadow(false);
 	GuardAuraMesh->SetVisibility(false);
-
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylFinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GuardMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_IceRing.M_Arena_IceRing"));
-	if (CylFinder.Succeeded())
-	{
-		GuardAuraMesh->SetStaticMesh(CylFinder.Object);
-	}
-	if (GuardMatFinder.Succeeded())
-	{
-		GuardAuraMesh->SetMaterial(0, GuardMatFinder.Object);
-	}
+	GuardAuraMesh->SetHiddenInGame(true);
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
@@ -107,7 +117,22 @@ void AAnimalBrawlerCharacter::ConfigurePlayer(int32 InPlayerId, bool bInIsLocalP
 	if (NameplateText != nullptr)
 	{
 		NameplateText->SetText(FText::FromString(InPlayerName));
+		NameplateText->SetVisibility(!bIsLocalPlayer && !InPlayerName.IsEmpty());
 	}
+
+	SetActorHiddenInGame(false);
+	if (GetCapsuleComponent() != nullptr)
+	{
+		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+	InputForward = 0.0f;
+	InputRight = 0.0f;
+	bSprintHeld = false;
+	bJumpHeld = false;
+	bDefendHeld = false;
+	bPunchQueued = false;
+	bKickQueued = false;
+	bDodgeQueued = false;
 
 	LoadAnimalMeshAndAnimations();
 	bHasTriggeredSeaSplash = false;
@@ -223,13 +248,21 @@ void AAnimalBrawlerCharacter::PlayStateAnimation(uint8 NewState)
 								State == IceBrawlerNet::EActionState::Defend ||
 								State == IceBrawlerNet::EActionState::Fall);
 			GetMesh()->PlayAnimation(Seq, bLoop);
+			const float FatigueRatio = bIsExhausted
+				? 1.0f
+				: (CurrentStamina < 25 ? (1.0f - static_cast<float>(CurrentStamina) / 25.0f) * 0.45f : 0.0f);
+			const float AnimDurationMul = 1.0f + 0.60f * FatigueRatio;
 			if (State == IceBrawlerNet::EActionState::Punch)
 			{
-				GetMesh()->SetPlayRate(FMath::Max(1.0f, Seq->GetPlayLength() / 0.36f));
+				GetMesh()->SetPlayRate(FMath::Clamp(Seq->GetPlayLength() / (0.36f * AnimDurationMul), 0.45f, 3.0f));
 			}
 			else if (State == IceBrawlerNet::EActionState::Kick)
 			{
-				GetMesh()->SetPlayRate(FMath::Max(1.0f, Seq->GetPlayLength() / 0.42f));
+				GetMesh()->SetPlayRate(FMath::Clamp(Seq->GetPlayLength() / (0.42f * AnimDurationMul), 0.45f, 3.0f));
+			}
+			else if (State == IceBrawlerNet::EActionState::Idle && bIsExhausted)
+			{
+				GetMesh()->SetPlayRate(0.75f);
 			}
 			else
 			{
@@ -332,6 +365,23 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 		}
 	}
 
+	// Billboard remote player nameplates toward the local camera so text never renders mirrored/backwards
+	if (!bIsLocalPlayer && !bEliminated && NameplateText != nullptr && NameplateText->IsVisible() && GetWorld() != nullptr)
+	{
+		if (APlayerController* LocalPC = UGameplayStatics::GetPlayerController(GetWorld(), 0))
+		{
+			if (LocalPC->PlayerCameraManager != nullptr)
+			{
+				const FVector CamLoc = LocalPC->PlayerCameraManager->GetCameraLocation();
+				const FVector PlateLoc = NameplateText->GetComponentLocation();
+				FRotator FaceRot = (CamLoc - PlateLoc).Rotation();
+				FaceRot.Pitch = 0.0f;
+				FaceRot.Roll = 0.0f;
+				NameplateText->SetWorldRotation(FaceRot);
+			}
+		}
+	}
+
 	// Update procedural tilt, ice-carving banking, squash-and-stretch, dust, guard aura, and camera feel
 	const float Dt = FMath::Min(DeltaTime, 0.05f);
 	const float SafeDt = FMath::Max(Dt, 0.008f);
@@ -346,18 +396,18 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 	const float YawVelDeg = FMath::UnwindDegrees(CurYaw - PrevVisualYaw) / SafeDt;
 	PrevVisualYaw = CurYaw;
 
-	// 1. Scale locomotion playback speed to match actual ice skating speed (preserve combat attack rate!)
+	// 1. Scale locomotion playback speed to match actual ice skating speed (and reflect fatigue on idle/walk)
 	const auto Action = static_cast<IceBrawlerNet::EActionState>(CurrentActionState);
 	if (Action == IceBrawlerNet::EActionState::Walk ||
 		Action == IceBrawlerNet::EActionState::Run ||
 		Action == IceBrawlerNet::EActionState::Sprint)
 	{
-		GetMesh()->SetPlayRate(FMath::Clamp(Speed2D / 420.0f, 0.72f, 1.55f));
+		GetMesh()->SetPlayRate(FMath::Clamp(Speed2D / 420.0f, 0.48f, 1.55f));
 	}
 	else if (Action != IceBrawlerNet::EActionState::Punch &&
 			 Action != IceBrawlerNet::EActionState::Kick)
 	{
-		GetMesh()->SetPlayRate(1.0f);
+		GetMesh()->SetPlayRate((Action == IceBrawlerNet::EActionState::Idle && bIsExhausted) ? 0.75f : 1.0f);
 	}
 
 	// 2. Procedural body lean, ice turn banking & wave-bob tilt
@@ -407,20 +457,7 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 		VisualPivot->SetRelativeScale3D(FVector(ScaleXY, ScaleXY, ScaleZ));
 	}
 
-	// 4. Guard Aura Halo when Defending
-	if (GuardAuraMesh != nullptr)
-	{
-		const bool bShowGuard = (Action == IceBrawlerNet::EActionState::Defend) && !bEliminated;
-		GuardAuraMesh->SetVisibility(bShowGuard);
-		if (bShowGuard)
-		{
-			GuardPulseTime += Dt;
-			const float Pulse = 1.55f + 0.14f * FMath::Sin(GuardPulseTime * 11.0f);
-			GuardAuraMesh->SetRelativeScale3D(FVector(Pulse, Pulse, 0.045f));
-		}
-	}
-
-	// 5. Alternating Left/Right paw snow mist & ice crystal wake during Walk / Run / Sprint / Carve
+	// 4. Alternating Left/Right paw snow mist & ice crystal wake during Walk / Run / Sprint / Carve
 	const bool bGroundedApprox = (GetActorLocation().Z >= 84.0f && GetActorLocation().Z <= 104.0f);
 	if (!bEliminated && bGroundedApprox && Speed2D > 135.0f)
 	{
@@ -454,9 +491,33 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 		}
 	}
 
-	// 6. Local dynamic camera FOV, boom distance breathing & impact shake
+	// 5. Local dynamic camera pitch clamp, FOV, boom distance breathing & impact shake
 	if (bIsLocalPlayer)
 	{
+		if (APlayerController* PC = Cast<APlayerController>(GetController()))
+		{
+			if (bPendingGameInputMode && !bEliminated && Net != nullptr &&
+				Net->GetCurrentPhase() == EGameMatchPhase::Playing &&
+				IsLocalPieViewportActive(GetWorld()))
+			{
+				PC->SetInputMode(FInputModeGameOnly());
+				PC->bShowMouseCursor = false;
+				bPendingGameInputMode = false;
+			}
+			if (PC->PlayerCameraManager != nullptr)
+			{
+				PC->PlayerCameraManager->ViewPitchMin = -72.0f;
+				PC->PlayerCameraManager->ViewPitchMax = 12.0f;
+			}
+			FRotator CtrlRot = PC->GetControlRotation();
+			const float NormPitch = FRotator::NormalizeAxis(CtrlRot.Pitch);
+			if (NormPitch < -72.0f || NormPitch > 12.0f)
+			{
+				CtrlRot.Pitch = FMath::Clamp(NormPitch, -72.0f, 12.0f);
+				PC->SetControlRotation(CtrlRot);
+			}
+		}
+
 		const float SpeedRatio = FMath::Clamp((Speed2D - 300.0f) / 560.0f, 0.0f, 1.0f);
 		if (FollowCamera != nullptr)
 		{
@@ -486,6 +547,8 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 	const uint8 OldAction = CurrentActionState;
 
 	CurrentHealth = Snap.Health;
+	CurrentStamina = Snap.Stamina;
+	bIsExhausted = (Snap.IsExhausted != 0);
 	CurrentActionState = Snap.ActionState;
 	CurrentServerVel = FVector(Snap.VelX, Snap.VelY, Snap.VelZ);
 	PlayStateAnimation(CurrentActionState);
@@ -494,7 +557,22 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 	bEliminated = (Snap.IsEliminated != 0);
 	if (bEliminated && !bWasEliminated)
 	{
-		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		if (GetCapsuleComponent() != nullptr)
+		{
+			GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		if (NameplateText != nullptr)
+		{
+			NameplateText->SetVisibility(false);
+		}
+		InputForward = 0.0f;
+		InputRight = 0.0f;
+		bSprintHeld = false;
+		bJumpHeld = false;
+		bDefendHeld = false;
+		bPunchQueued = false;
+		bKickQueued = false;
+		bDodgeQueued = false;
 		TriggerImpactFeedback(1.25f);
 	}
 	else if (!bEliminated && bWasEliminated)
@@ -502,7 +580,14 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 		bSkippedElimAnim = false;
 		bHasTriggeredSeaSplash = false;
 		SetActorHiddenInGame(false);
-		GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		if (GetCapsuleComponent() != nullptr)
+		{
+			GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		}
+		if (NameplateText != nullptr)
+		{
+			NameplateText->SetVisibility(!bIsLocalPlayer && !PlayerDisplayName.IsEmpty());
+		}
 	}
 
 	TargetServerPos = FVector(Snap.PosX, Snap.PosY, Snap.PosZ);
@@ -566,6 +651,12 @@ void AAnimalBrawlerCharacter::ApplyServerSnapshot(const IceBrawlerNet::FPlayerSn
 		{
 			Arena->SpawnWaterSplash(FVector(TargetServerPos.X, TargetServerPos.Y, IceBrawlerNet::SEA_SURFACE_Z_CM));
 		}
+	}
+
+	// Hide sunken eliminated actors completely once beneath the sea surface
+	if (bEliminated && Snap.PosZ <= -250.0f && !IsHidden())
+	{
+		SetActorHiddenInGame(true);
 	}
 
 	PrevServerPos = TargetServerPos;

@@ -4,32 +4,66 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
 
-int main()
+int main(int argc, char* argv[])
 {
 	using namespace IceBrawlerServer;
 
-	FServerNetwork Network;
-	if (!Network.Start(IceBrawlerNet::DEFAULT_TCP_PORT, IceBrawlerNet::DEFAULT_UDP_PORT))
+	uint16_t TcpPort = IceBrawlerNet::DEFAULT_TCP_PORT;
+	uint16_t UdpPort = IceBrawlerNet::DEFAULT_UDP_PORT;
+	bool bHeadlessSolo = false;
+
+	for (int i = 1; i < argc; ++i)
 	{
-		std::printf("Failed to start server on TCP %u / UDP %u\n",
-			IceBrawlerNet::DEFAULT_TCP_PORT, IceBrawlerNet::DEFAULT_UDP_PORT);
+		if (std::strcmp(argv[i], "--tcp") == 0 && (i + 1) < argc)
+		{
+			const int Parsed = std::atoi(argv[++i]);
+			if (Parsed > 0 && Parsed <= 65535)
+			{
+				TcpPort = static_cast<uint16_t>(Parsed);
+			}
+		}
+		else if (std::strcmp(argv[i], "--udp") == 0 && (i + 1) < argc)
+		{
+			const int Parsed = std::atoi(argv[++i]);
+			if (Parsed > 0 && Parsed <= 65535)
+			{
+				UdpPort = static_cast<uint16_t>(Parsed);
+			}
+		}
+		else if (std::strcmp(argv[i], "--solo") == 0)
+		{
+			bHeadlessSolo = true;
+		}
+	}
+
+	FServerNetwork Network;
+	Network.SetAllowLanDiscovery(!bHeadlessSolo);
+	if (!Network.Start(TcpPort, UdpPort))
+	{
+		std::printf("Failed to start server on TCP %u / UDP %u\n", TcpPort, UdpPort);
 		return 1;
 	}
 
 	FGameSimulation Simulation(Network);
 	FServerDashboard Dashboard;
-	Dashboard.Create(GetModuleHandleA(nullptr));
+	if (!bHeadlessSolo)
+	{
+		Dashboard.Create(GetModuleHandleA(nullptr));
+	}
 
 	const auto StartClock = std::chrono::steady_clock::now();
 	auto PrevClock = StartClock;
 	double LastDashboardUpdate = 0.0;
+	bool bEverHadClient = false;
 
 	constexpr double FixedStepSec = 1.0 / 60.0;
 	double Accumulator = 0.0;
 
-	while (Dashboard.PumpMessages())
+	while (bHeadlessSolo || Dashboard.PumpMessages())
 	{
 		const auto NowClock = std::chrono::steady_clock::now();
 		const double FrameDt = std::chrono::duration<double>(NowClock - PrevClock).count();
@@ -45,7 +79,17 @@ int main()
 			Accumulator -= FixedStepSec;
 		}
 
-		if (ElapsedSec - LastDashboardUpdate >= 0.1)
+		const size_t ClientCount = Network.GetPlayerList().Size();
+		if (ClientCount > 0)
+		{
+			bEverHadClient = true;
+		}
+		if (bHeadlessSolo && ((bEverHadClient && ClientCount == 0) || (!bEverHadClient && ElapsedSec > 20.0)))
+		{
+			break;
+		}
+
+		if (!bHeadlessSolo && (ElapsedSec - LastDashboardUpdate >= 0.1))
 		{
 			Dashboard.UpdateAndRender(Network, Simulation);
 			LastDashboardUpdate = ElapsedSec;
@@ -54,7 +98,10 @@ int main()
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
 
-	Dashboard.Destroy();
+	if (!bHeadlessSolo)
+	{
+		Dashboard.Destroy();
+	}
 	Network.Stop();
 	return 0;
 }

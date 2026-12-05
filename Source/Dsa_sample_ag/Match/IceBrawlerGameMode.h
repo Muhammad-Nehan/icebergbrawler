@@ -22,6 +22,7 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	void PreviewLobbyAnimal(EAnimalChoice Choice);
+	void AddLobbyPreviewYaw(float DeltaYawDeg);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "IceBrawler|Config")
 	TObjectPtr<UIceBrawlerGameConfig> GameConfig;
@@ -46,6 +47,7 @@ private:
 	void SpawnOrResetPlayers();
 	void DestroyLobbyPreview();
 	void ApplyMenuOrShowcaseCamera(bool bLobbyShowcase);
+	void SwitchToEliminatedSpectatorCamera();
 
 	UPROPERTY()
 	TObjectPtr<AIcebergArenaActor> ArenaActor;
@@ -57,5 +59,7 @@ private:
 	TObjectPtr<AAnimalBrawlerCharacter> LobbyPreviewActor;
 
 	EAnimalChoice ActivePreviewChoice = EAnimalChoice::None;
+	float LobbyPreviewYawDeg = -146.0f;
+	FTimerHandle SpectatorSwitchTimer;
 	IceBrawlerDSA::TCustomHashMap<uint32, AAnimalBrawlerCharacter*> SpawnedCharacters;
 };

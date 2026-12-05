@@ -5,19 +5,19 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.3400000035762787,
-      0.20000000298023224,
-      0.10000000149011612
+      0.16,
+      0.15,
+      0.2
     ],
-    "roughness": 0.44999998807907104,
-    "metallic": 0.0,
+    "roughness": 0.36,
+    "metallic": 0.35,
     "emissive": [
       0.0,
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_6_002.png",
-    "orm_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_5_002.png"
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_6_002.png",
+    "orm_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_5_002.png"
   },
   {
     "slot": 1,
@@ -25,19 +25,19 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.9200000166893005,
-      0.4300000071525574,
-      0.14000000059604645
+      0.9,
+      0.42,
+      0.1
     ],
-    "roughness": 0.7200000286102295,
+    "roughness": 0.74,
     "metallic": 0.0,
     "emissive": [
       0.0,
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_1_002.png",
-    "orm_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_0_002.png"
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_1_002.png",
+    "orm_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_0_002.png"
   },
   {
     "slot": 2,
@@ -45,18 +45,18 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.9800000190734863,
-      0.949999988079071,
-      0.8999999761581421
+      0.98,
+      0.97,
+      0.95
     ],
-    "roughness": 0.7599999904632568,
+    "roughness": 0.78,
     "metallic": 0.0,
     "emissive": [
       0.0,
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_1_Belly.png",
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_1_Belly.png",
     "orm_tex": null
   },
   {
@@ -165,16 +165,16 @@
     "type": "pbr",
     "tex_mode": "multiply",
     "color": [
-      0.2199999988079071,
-      0.8199999928474426,
-      0.36000001430511475
+      0.16,
+      0.92,
+      0.36
     ],
     "roughness": 0.15000000596046448,
     "metallic": 0.0,
     "emissive": [
-      0.002415293181511069,
-      0.2069441750796095,
-      0.4481656261068174
+      0.03,
+      0.32,
+      0.1
     ],
     "color_tex": null,
     "orm_tex": null
@@ -185,9 +185,9 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.949999988079071,
-      0.7200000286102295,
-      0.5199999809265137
+      0.96,
+      0.94,
+      0.9
     ],
     "roughness": 0.7400000095367432,
     "metallic": 0.0,
@@ -196,7 +196,7 @@
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_1_Snout.png",
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_1_Snout.png",
     "orm_tex": null
   },
   {
@@ -205,11 +205,11 @@
     "type": "pbr",
     "tex_mode": "multiply",
     "color": [
-      0.6200000047683716,
-      0.20000000298023224,
-      0.23999999463558197
+      0.055,
+      0.052,
+      0.068
     ],
-    "roughness": 0.6499999761581421,
+    "roughness": 0.8,
     "metallic": 0.0,
     "emissive": [
       0.0,
@@ -225,11 +225,11 @@
     "type": "pbr",
     "tex_mode": "multiply",
     "color": [
-      0.8500000238418579,
-      0.6200000047683716,
-      0.5600000023841858
+      0.94,
+      0.84,
+      0.75
     ],
-    "roughness": 0.699999988079071,
+    "roughness": 0.72,
     "metallic": 0.0,
     "emissive": [
       0.0,
@@ -245,18 +245,18 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.949999988079071,
-      0.9300000071525574,
-      0.8899999856948853
+      0.12,
+      0.13,
+      0.17
     ],
-    "roughness": 0.800000011920929,
+    "roughness": 0.82,
     "metallic": 0.0,
     "emissive": [
       0.0,
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_3_002.png",
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_3_002.png",
     "orm_tex": null
   },
   {
@@ -265,16 +265,16 @@
     "type": "pbr",
     "tex_mode": "multiply",
     "color": [
-      0.9800000190734863,
-      0.7599999904632568,
-      0.2199999988079071
+      0.98,
+      0.76,
+      0.2
     ],
-    "roughness": 0.2800000011920929,
-    "metallic": 0.07999999821186066,
+    "roughness": 0.24,
+    "metallic": 0.78,
     "emissive": [
-      0.0031618384038145653,
-      0.27090874317919145,
-      0.5866895575002644
+      0.24,
+      0.14,
+      0.02
     ],
     "color_tex": null,
     "orm_tex": null
@@ -285,18 +285,18 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.12999999523162842,
-      0.14000000059604645,
-      0.1899999976158142
+      0.06,
+      0.13,
+      0.19
     ],
-    "roughness": 0.7799999713897705,
+    "roughness": 0.78,
     "metallic": 0.0,
     "emissive": [
       0.0,
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_8_002.png",
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_8_002.png",
     "orm_tex": null
   },
   {
@@ -305,18 +305,18 @@
     "type": "pbr",
     "tex_mode": "direct",
     "color": [
-      0.10999999940395355,
-      0.1599999964237213,
-      0.4399999976158142
+      0.05,
+      0.58,
+      0.66
     ],
-    "roughness": 0.699999988079071,
+    "roughness": 0.68,
     "metallic": 0.0,
     "emissive": [
       0.0,
       0.0,
       0.0
     ],
-    "color_tex": "D:\\study\\Project\\3rdSemPro\\icebergbrawler\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_8_Sash.png",
+    "color_tex": "d:\\UE_5.3\\projects\\Dsa_sample_ag\\Saved\\BlenderExports\\Animals\\ArcticFox\\Textures\\Image_8_Sash.png",
     "orm_tex": null
   },
   {

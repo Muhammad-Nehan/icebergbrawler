@@ -68,14 +68,21 @@ def import_seascape_textures():
 
         tex = eal.load_asset(asset_path)
         if tex:
-            tex.set_editor_property("srgb", is_srgb)
             if is_normal:
                 tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
             else:
                 tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("srgb", is_srgb)
+            try:
+                tex.post_edit_change()
+            except Exception:
+                pass
+            actual_srgb = tex.get_editor_property("srgb")
+            if actual_srgb != is_srgb:
+                unreal.log_error(f"Texture {asset_path} sRGB mismatch: expected {is_srgb}, got {actual_srgb}")
             eal.save_asset(asset_path)
             loaded[name] = tex
-            unreal.log(f"Imported seascape texture {asset_path} (normal={is_normal}, srgb={is_srgb})")
+            unreal.log(f"Imported seascape texture {asset_path} (normal={is_normal}, srgb={actual_srgb})")
     return loaded
 
 
@@ -821,13 +828,24 @@ def import_static_mesh(fbx_path, dest_name, generate_collision=False):
     if not os.path.exists(fbx_path):
         unreal.log_warning(f"Missing FBX: {fbx_path}")
         return None
+    dest_asset = f"{ARENA_DIR}/{dest_name}"
+    if eal.does_asset_exist(dest_asset):
+        existing = eal.load_asset(dest_asset)
+        if existing is not None:
+            imp = existing.get_editor_property("asset_import_data")
+            if imp is not None and hasattr(imp, "set_editor_property"):
+                try:
+                    imp.set_editor_property("convert_scene_unit", True)
+                except Exception:
+                    pass
     t = unreal.AssetImportTask()
     t.filename = fbx_path
     t.destination_path = ARENA_DIR
     t.destination_name = dest_name
     t.replace_existing = True
+    t.replace_existing_settings = True
     t.automated = True
-    t.save = True
+    t.save = False
     o = unreal.FbxImportUI()
     o.import_mesh = True
     o.import_as_skeletal = False
@@ -835,9 +853,10 @@ def import_static_mesh(fbx_path, dest_name, generate_collision=False):
     o.import_textures = False
     o.static_mesh_import_data.combine_meshes = True
     o.static_mesh_import_data.auto_generate_collision = generate_collision
+    o.static_mesh_import_data.convert_scene_unit = True
     t.options = o
     asset_tools.import_asset_tasks([t])
-    return eal.load_asset(f"{ARENA_DIR}/{dest_name}")
+    return eal.load_asset(dest_asset)
 
 
 def import_arena(arena_mats):
@@ -845,6 +864,9 @@ def import_arena(arena_mats):
     arena_sm = import_static_mesh(fbx_path, "SM_IcebergArena", generate_collision=True)
     if arena_sm:
         bind_slots_by_name(arena_sm, arena_mats)
+        bs = arena_sm.get_editor_property("body_setup")
+        if bs is not None:
+            bs.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
         eal.save_asset(f"{ARENA_DIR}/SM_IcebergArena")
         unreal.log("Imported & bound SM_IcebergArena")
 

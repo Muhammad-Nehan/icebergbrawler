@@ -16,6 +16,7 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/EngineVersionComparison.h"
 #include "UObject/ConstructorHelpers.h"
 
 AIcebergArenaActor::AIcebergArenaActor()
@@ -38,7 +39,6 @@ AIcebergArenaActor::AIcebergArenaActor()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMeshFinder(TEXT("/Engine/BasicShapes/Cone.Cone"));
 
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> AntarcticOceanMatFinder(TEXT("/Game/Environment/Arena/Materials/M_ArcticOcean_Antarctic.M_ArcticOcean_Antarctic"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> LiveOceanMatFinder(TEXT("/Game/Environment/Arena/Materials/M_ArcticOcean_Live.M_ArcticOcean_Live"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> FallbackOceanMatFinder(TEXT("/Game/Materials/M_ArcticOcean.M_ArcticOcean"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SnowMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_Snow.M_Arena_Snow"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> IceRingMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_IceRing.M_Arena_IceRing"));
@@ -91,10 +91,6 @@ AIcebergArenaActor::AIcebergArenaActor()
 	{
 		SeawaterMesh->SetMaterial(0, AntarcticOceanMatFinder.Object);
 	}
-	else if (LiveOceanMatFinder.Succeeded())
-	{
-		SeawaterMesh->SetMaterial(0, LiveOceanMatFinder.Object);
-	}
 	else if (FallbackOceanMatFinder.Succeeded())
 	{
 		SeawaterMesh->SetMaterial(0, FallbackOceanMatFinder.Object);
@@ -102,21 +98,6 @@ AIcebergArenaActor::AIcebergArenaActor()
 	SeawaterMesh->SetBoundsScale(2.5f);
 	SeawaterMesh->SetRelativeLocation(FVector(0.0f, 0.0f, -140.0f));
 	SeawaterMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
-	// Warm torch lights matching the 6 Blender torch positions
-	const float TorchAnglesDeg[6] = { -65.0f, -20.0f, 25.0f, 70.0f, 120.0f, 200.0f };
-	for (int32 i = 0; i < 6; ++i)
-	{
-		UPointLightComponent* TorchLight = CreateDefaultSubobject<UPointLightComponent>(*FString::Printf(TEXT("TorchLight_%d"), i));
-		TorchLight->SetupAttachment(Root);
-		const float Rad = FMath::DegreesToRadians(TorchAnglesDeg[i]);
-		TorchLight->SetRelativeLocation(FVector(FMath::Cos(Rad) * 1320.0f, FMath::Sin(Rad) * 1320.0f, 195.0f));
-		TorchLight->SetIntensity(3500.0f);
-		TorchLight->SetAttenuationRadius(750.0f);
-		TorchLight->SetLightColor(FLinearColor(1.0f, 0.58f, 0.22f));
-		TorchLight->SetCastShadows(false);
-		TorchLights.Add(TorchLight);
-	}
 }
 
 void AIcebergArenaActor::RefreshImportedAssets()
@@ -207,58 +188,16 @@ void AIcebergArenaActor::RefreshImportedAssets()
 			}
 		}
 	}
-
-	// Load and attach the 4 individual breakable safety rope spans if not yet created
-	if (RopeSpanMeshes.IsEmpty())
-	{
-		UMaterialInterface* RopeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Arena/Materials/M_Arena_Rope.M_Arena_Rope"));
-		for (int32 i = 0; i < 4; ++i)
-		{
-			const FString RopePath = FString::Printf(TEXT("/Game/Environment/Arena/SM_ArenaRope_%d.SM_ArenaRope_%d"), i, i);
-			UStaticMeshComponent* RopeComp = NewObject<UStaticMeshComponent>(this);
-			if (UStaticMesh* RopeMesh = LoadObject<UStaticMesh>(nullptr, *RopePath))
-			{
-				RopeComp->SetStaticMesh(RopeMesh);
-			}
-			if (RopeMat != nullptr)
-			{
-				RopeComp->SetMaterial(0, RopeMat);
-			}
-			RopeComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			RopeComp->SetCastShadow(true);
-			RopeComp->SetupAttachment(Root);
-			RopeComp->RegisterComponent();
-			RopeSpanMeshes.Add(RopeComp);
-		}
-	}
 }
 
-void AIcebergArenaActor::BreakRopeSpan(int32 RopeIndex)
+void AIcebergArenaActor::BreakRopeSpan(int32 /*RopeIndex*/)
 {
-	if (RopeSpanMeshes.IsValidIndex(RopeIndex) && RopeSpanMeshes[RopeIndex] != nullptr)
-	{
-		RopeSpanMeshes[RopeIndex]->SetVisibility(false);
-	}
-
-	// Spawn a visible snap burst at the midpoint of the broken rope span
-	static const float SpanMidDegs[4] = { 149.0f, 167.0f, 231.0f, 249.0f };
-	if (RopeIndex >= 0 && RopeIndex < 4)
-	{
-		const float Rad = FMath::DegreesToRadians(SpanMidDegs[RopeIndex]);
-		const FVector MidPt(FMath::Cos(Rad) * 1335.0f, FMath::Sin(Rad) * 1335.0f, 88.0f);
-		SpawnImpactBurst(MidPt, true);
-	}
+	// Perimeter safety ropes removed for open circular iceberg arena
 }
 
 void AIcebergArenaActor::ResetArenaObstacles()
 {
-	for (UStaticMeshComponent* RopeComp : RopeSpanMeshes)
-	{
-		if (RopeComp != nullptr)
-		{
-			RopeComp->SetVisibility(true);
-		}
-	}
+	// Open circular iceberg arena has no breakable perimeter obstacles
 }
 
 bool AIcebergArenaActor::ConnectMaterialWorldPositionOffset(UMaterial* Material, UMaterialExpression* Expression)
@@ -308,9 +247,9 @@ void AIcebergArenaActor::SetupArcticAtmosphereAndSky()
 	{
 		if (ADirectionalLight* Sun = *It)
 		{
-			Sun->SetActorRotation(FRotator(-34.0f, -52.0f, 0.0f));
 			if (UDirectionalLightComponent* SunComp = Sun->FindComponentByClass<UDirectionalLightComponent>())
 			{
+				SunComp->SetMobility(EComponentMobility::Movable);
 				SunComp->SetAtmosphereSunLight(true);
 				SunComp->SetAtmosphereSunLightIndex(0);
 				SunComp->SetIntensity(3.8f);
@@ -318,6 +257,7 @@ void AIcebergArenaActor::SetupArcticAtmosphereAndSky()
 				SunComp->SetEnableLightShaftOcclusion(true);
 				SunComp->SetEnableLightShaftBloom(true);
 			}
+			Sun->SetActorRotation(FRotator(-34.0f, -52.0f, 0.0f));
 		}
 	}
 
@@ -381,7 +321,11 @@ void AIcebergArenaActor::SetupArcticAtmosphereAndSky()
 		{
 			if (USkyLightComponent* SkyComp = Sky->FindComponentByClass<USkyLightComponent>())
 			{
+#if UE_VERSION_OLDER_THAN(5, 4, 0)
+				SkyComp->SetRealTimeCaptureEnabled(false);
+#else
 				SkyComp->SetRealTimeCapture(false);
+#endif
 				SkyComp->SetIntensity(2.15f);
 				SkyComp->RecaptureSky();
 			}
@@ -500,7 +444,7 @@ void AIcebergArenaActor::SpawnBergPlacement(
 		Comp->SetMaterial(0, GlacierSnowMat != nullptr ? GlacierSnowMat.Get() : SnowMat.Get());
 	}
 
-	Comp->SetCollisionProfileName(TEXT("BlockAll"));
+	Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Comp->SetCastShadow(bCastShadow);
 	Comp->SetupAttachment(Root);
 	Comp->RegisterComponent();
@@ -760,42 +704,62 @@ void AIcebergArenaActor::SpawnSnowPuff(const FVector& GroundLocation, const FVec
 
 void AIcebergArenaActor::SpawnImpactBurst(const FVector& HitLocation, bool bBlockedOrHeavy)
 {
-	if (SphereSplashMesh == nullptr || GetWorld() == nullptr || ActiveSplashes.Num() > 96)
+	if (GetWorld() == nullptr || ActiveSplashes.Num() > 96)
 	{
 		return;
 	}
 
-	if (CylinderSplashMesh != nullptr)
+	// Subtle frost mist puffs at impact point (replaces the flat blue disc glitch)
+	if (PlaneSplashMesh != nullptr && SnowMistMat != nullptr)
 	{
-		UStaticMeshComponent* RingComp = NewObject<UStaticMeshComponent>(this);
-		RingComp->SetStaticMesh(CylinderSplashMesh.Get());
-		UMaterialInterface* RingMat = bBlockedOrHeavy ? SplashMatFoam.Get() : SplashMatWhite.Get();
-		if (RingMat != nullptr)
+		for (int32 i = 0; i < 2; ++i)
 		{
-			RingComp->SetMaterial(0, RingMat);
-		}
-		RingComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		RingComp->SetCastShadow(false);
-		RingComp->SetupAttachment(Root);
-		RingComp->RegisterComponent();
-		RingComp->SetWorldLocation(HitLocation);
-		RingComp->SetWorldScale3D(FVector(0.32f, 0.32f, 0.04f));
+			UStaticMeshComponent* MistComp = NewObject<UStaticMeshComponent>(this);
+			MistComp->SetStaticMesh(PlaneSplashMesh.Get());
+			UMaterialInstanceDynamic* DynMat = UMaterialInstanceDynamic::Create(SnowMistMat.Get(), MistComp);
+			const float InitOpacity = bBlockedOrHeavy ? 0.45f : 0.32f;
+			if (DynMat != nullptr)
+			{
+				DynMat->SetScalarParameterValue(TEXT("OpacityFade"), InitOpacity);
+				MistComp->SetMaterial(0, DynMat);
+			}
+			MistComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			MistComp->SetCastShadow(false);
+			MistComp->SetupAttachment(Root);
+			MistComp->RegisterComponent();
 
-		FSplashParticle RingP;
-		RingP.Mesh = RingComp;
-		RingP.ElapsedSec = 0.0f;
-		RingP.DurationSec = 0.32f;
-		RingP.BaseScale = 0.32f;
-		RingP.RingExpandRate = bBlockedOrHeavy ? 2.1f : 1.5f;
-		RingP.bIsFoamRing = true;
-		ActiveSplashes.Add(RingP);
+			const FVector Jitter(FMath::FRandRange(-10.0f, 10.0f), FMath::FRandRange(-10.0f, 10.0f), FMath::FRandRange(-4.0f, 12.0f));
+			MistComp->SetWorldLocation(HitLocation + Jitter);
+			MistComp->SetWorldRotation(FRotator(FMath::FRandRange(35.0f, 75.0f), FMath::FRandRange(0.0f, 360.0f), FMath::FRandRange(-20.0f, 20.0f)));
+			const float BaseMistScale = bBlockedOrHeavy ? 0.24f : 0.17f;
+			MistComp->SetWorldScale3D(FVector(BaseMistScale));
+
+			FSplashParticle P;
+			P.Mesh = MistComp;
+			P.DynMat = DynMat;
+			P.Velocity = FVector(FMath::FRandRange(-75.0f, 75.0f), FMath::FRandRange(-75.0f, 75.0f), FMath::FRandRange(30.0f, 80.0f));
+			P.SpinRate = FRotator(0.0f, FMath::FRandRange(-90.0f, 90.0f), 0.0f);
+			P.ElapsedSec = 0.0f;
+			P.DurationSec = bBlockedOrHeavy ? 0.34f : 0.25f;
+			P.BaseScale = BaseMistScale;
+			P.BaseOpacity = InitOpacity;
+			P.GravityZ = 50.0f;
+			P.bIsSnowMist = true;
+			ActiveSplashes.Add(P);
+		}
 	}
 
-	const int32 ShardCount = bBlockedOrHeavy ? 10 : 7;
+	// Crisp airborne ice-crystal shards
+	UStaticMesh* ShardMesh = (ConeSplashMesh != nullptr) ? ConeSplashMesh.Get() : SphereSplashMesh.Get();
+	if (ShardMesh == nullptr)
+	{
+		return;
+	}
+	const int32 ShardCount = bBlockedOrHeavy ? 8 : 5;
 	for (int32 i = 0; i < ShardCount; ++i)
 	{
 		UStaticMeshComponent* Shard = NewObject<UStaticMeshComponent>(this);
-		Shard->SetStaticMesh(SphereSplashMesh.Get());
+		Shard->SetStaticMesh(ShardMesh);
 		UMaterialInterface* Mat = ((i % 2 == 0) && SplashMatFoam != nullptr) ? SplashMatFoam.Get() : SplashMatWhite.Get();
 		if (Mat != nullptr)
 		{
@@ -806,20 +770,24 @@ void AIcebergArenaActor::SpawnImpactBurst(const FVector& HitLocation, bool bBloc
 		Shard->SetupAttachment(Root);
 		Shard->RegisterComponent();
 		Shard->SetWorldLocation(HitLocation);
+		Shard->SetWorldRotation(FRotator(FMath::FRandRange(-70.0f, 70.0f), FMath::FRandRange(0.0f, 360.0f), FMath::FRandRange(-70.0f, 70.0f)));
 
 		const float Ang = 2.0f * PI * static_cast<float>(i) / static_cast<float>(ShardCount);
-		const float OutSpeed = bBlockedOrHeavy ? (240.0f + 50.0f * (i % 3)) : (180.0f + 40.0f * (i % 3));
-		const float UpSpeed = 120.0f + 55.0f * (i % 3);
-		const float Sc = 0.09f + 0.03f * (i % 3);
-		Shard->SetWorldScale3D(FVector(Sc));
+		const float OutSpeed = bBlockedOrHeavy ? (250.0f + 45.0f * (i % 3)) : (180.0f + 35.0f * (i % 3));
+		const float UpSpeed = 140.0f + 55.0f * (i % 3);
+		const float Sc = 0.045f + 0.012f * (i % 3);
+		const FVector CrystalScale(Sc, Sc, Sc * 1.55f);
+		Shard->SetWorldScale3D(CrystalScale);
 
 		FSplashParticle P;
 		P.Mesh = Shard;
+		P.NonUniformScale = CrystalScale;
+		P.BaseScale = 1.0f;
+		P.SpinRate = FRotator(FMath::FRandRange(-540.0f, 540.0f), FMath::FRandRange(-480.0f, 480.0f), FMath::FRandRange(-540.0f, 540.0f));
 		P.Velocity = FVector(FMath::Cos(Ang) * OutSpeed, FMath::Sin(Ang) * OutSpeed, UpSpeed);
 		P.ElapsedSec = 0.0f;
-		P.DurationSec = 0.30f + 0.05f * (i % 3);
-		P.BaseScale = Sc;
-		P.GravityZ = 980.0f;
+		P.DurationSec = bBlockedOrHeavy ? 0.34f : 0.25f;
+		P.GravityZ = 1100.0f;
 		P.bIsFoamRing = false;
 		ActiveSplashes.Add(P);
 	}

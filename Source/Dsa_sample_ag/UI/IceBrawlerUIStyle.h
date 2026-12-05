@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/CompositeFont.h"
+#include "ImageUtils.h"
 #include "Misc/Paths.h"
 #include "Networking/CustomNetSubsystem.h"
 #include "Styling/CoreStyle.h"
@@ -31,11 +32,20 @@ namespace IceBrawlerUI
 		inline const FLinearColor SlateAsh(0.395f, 0.480f, 0.565f, 1.0f);
 		inline const FLinearColor IceHairline(0.490f, 0.745f, 0.900f, 0.22f);
 
-		// Semantic Status ONLY (Health, Ping, Eliminated, Alert)
+		// Semantic Status ONLY (Health, Stamina, Ping, Eliminated, Alert)
+		inline const FLinearColor StaminaCyan(0.280f, 0.785f, 0.960f, 1.0f);
 		inline const FLinearColor StatusHealthy(0.240f, 0.855f, 0.625f, 1.0f);
 		inline const FLinearColor StatusWarn(0.940f, 0.720f, 0.280f, 1.0f);
 		inline const FLinearColor StatusDanger(0.933f, 0.322f, 0.345f, 1.0f);
 		inline const FLinearColor AlertBg(0.240f, 0.050f, 0.075f, 0.90f);
+
+		// Frosted Arctic Front-End Tokens
+		inline const FLinearColor NavyDeep(0.010f, 0.026f, 0.058f, 1.0f);
+		inline const FLinearColor GlassFill(0.018f, 0.045f, 0.095f, 0.70f);
+		inline const FLinearColor GlassFillHot(0.045f, 0.140f, 0.280f, 0.90f);
+		inline const FLinearColor IceGlow(0.450f, 0.780f, 1.000f, 1.0f);
+		inline const FLinearColor IceEdge(0.550f, 0.800f, 1.000f, 0.30f);
+		inline const FLinearColor ToggleOn(0.160f, 0.600f, 0.950f, 1.0f);
 	}
 
 	struct FAnimalRosterInfo
@@ -73,7 +83,7 @@ namespace IceBrawlerUI
 			},
 			{
 				EAnimalChoice::ArcticFox, TEXT("ArcticFox"), TEXT("Arctic Fox"), TEXT("Frost Rusher"),
-				TEXT("1.15x sprint speed and 1.22x ice carving grip. Built for rapid flanks and breaking safety ropes."),
+				TEXT("1.15x sprint speed and 1.22x ice carving grip. Built for rapid flanks and swift edge ring-outs."),
 				0.48f, 0.42f, 1.00f, 0.88f, 0.80f, 1.15f
 			},
 			{
@@ -102,6 +112,13 @@ namespace IceBrawlerUI
 		if (Health > 60) return Palette::StatusHealthy;
 		if (Health > 30) return Palette::StatusWarn;
 		return Palette::StatusDanger;
+	}
+
+	inline FLinearColor GetStaminaColor(int32 Stamina, bool bExhausted)
+	{
+		if (bExhausted) return Palette::StatusDanger;
+		if (Stamina < 30) return Palette::StatusWarn;
+		return Palette::StaminaCyan;
 	}
 
 	inline const TCHAR* GetActionStateDisplay(uint8 ActionState, bool bEliminated)
@@ -137,8 +154,14 @@ namespace IceBrawlerUI
 
 		FSlateBrush MenuBackdropBrush;
 		FSlateBrush MenuVignetteBrush;
+		FSlateBrush LoadingBackdropBrush;
+		FSlateBrush CardLanBrush;
+		FSlateBrush CardSoloBrush;
 		bool bHasBackdropTexture = false;
 		bool bHasVignetteTexture = false;
+		bool bHasLoadingBackdrop = false;
+		bool bHasCardLan = false;
+		bool bHasCardSolo = false;
 
 		FSlateBrush PortraitBrushes[5];
 		bool bHasPortrait[5]{};
@@ -205,6 +228,25 @@ namespace IceBrawlerUI
 			return false;
 		}
 
+		bool LoadRawUITexture(const TCHAR* FileName, FSlateBrush& OutBrush)
+		{
+			const FString FilePath = FPaths::ProjectContentDir() / TEXT("UI/Raw") / FileName;
+			if (!FPaths::FileExists(FilePath))
+			{
+				return false;
+			}
+			if (UTexture2D* Tex = FImageUtils::ImportFileAsTexture2D(FilePath))
+			{
+				OwnedTextures.Emplace(Tex);
+				OutBrush = FSlateBrush();
+				OutBrush.SetResourceObject(Tex);
+				OutBrush.ImageSize = FVector2D(Tex->GetSizeX(), Tex->GetSizeY());
+				OutBrush.DrawAs = ESlateBrushDrawType::Image;
+				return true;
+			}
+			return false;
+		}
+
 		FSlateFontInfo FontDisplay(float Size, int32 Tracking = 20) const
 		{
 			FSlateFontInfo Info = DisplaySerifFont.IsValid()
@@ -252,6 +294,14 @@ namespace IceBrawlerUI
 
 			bHasBackdropTexture = LoadUITexture(TEXT("T_UI_MenuBackdrop"), MenuBackdropBrush, false);
 			bHasVignetteTexture = LoadUITexture(TEXT("T_UI_MenuVignette"), MenuVignetteBrush, false);
+			bHasLoadingBackdrop = LoadRawUITexture(TEXT("IB_LoadingBackdrop.png"), LoadingBackdropBrush);
+			if (!bHasLoadingBackdrop && bHasBackdropTexture)
+			{
+				LoadingBackdropBrush = MenuBackdropBrush;
+				bHasLoadingBackdrop = true;
+			}
+			bHasCardLan = LoadRawUITexture(TEXT("IB_Card_LanMatch.png"), CardLanBrush);
+			bHasCardSolo = LoadRawUITexture(TEXT("IB_Card_Solo.png"), CardSoloBrush);
 
 			const TArray<FAnimalRosterInfo>& Roster = GetAnimalRoster();
 			for (int32 i = 0; i < Roster.Num() && i < 5; ++i)
@@ -283,7 +333,7 @@ namespace IceBrawlerUI
 			bHasIconRope   = LoadUITexture(TEXT("T_Icon_Rope"), IconRopeBrush, false);
 
 			FTextBlockStyle InputTextStyle = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText");
-			InputTextStyle.SetFont(FontBody(13.0f, false));
+			InputTextStyle.SetFont(FontBody(15.5f, false));
 			InputTextStyle.SetColorAndOpacity(FSlateColor(Palette::FrostIvory));
 
 			InputStyle = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
@@ -292,7 +342,7 @@ namespace IceBrawlerUI
 				.SetBackgroundImageHovered(InputFocusBrush)
 				.SetBackgroundImageFocused(InputFocusBrush)
 				.SetBackgroundImageReadOnly(InputNormalBrush)
-				.SetPadding(FMargin(14.0f, 10.0f))
+				.SetPadding(FMargin(16.0f, 13.0f))
 				.SetTextStyle(InputTextStyle)
 				.SetForegroundColor(FSlateColor(Palette::FrostIvory))
 				.SetFocusedForegroundColor(FSlateColor(Palette::FrostIvory));
@@ -357,6 +407,9 @@ namespace IceBrawlerUI
 			OwnedTextures.Reset();
 			bHasBackdropTexture = false;
 			bHasVignetteTexture = false;
+			bHasLoadingBackdrop = false;
+			bHasCardLan = false;
+			bHasCardSolo = false;
 			for (int32 i = 0; i < 5; ++i)
 			{
 				bHasPortrait[i] = false;

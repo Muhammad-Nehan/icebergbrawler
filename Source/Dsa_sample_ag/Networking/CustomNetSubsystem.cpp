@@ -121,7 +121,7 @@ bool UCustomNetSubsystem::ConnectToServer(const FString& ServerIp, const FString
 		getsockopt(Sockets->TcpSock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&SoErr), &SoLen);
 		if (Sel <= 0 || SoErr != 0)
 		{
-			LastErrorMessage = FString::Printf(TEXT("No server responding at %s:%d. Start IcebergServer.exe or click SOLO TEST."), *ServerIp, TcpPort);
+			LastErrorMessage = FString::Printf(TEXT("No server responding at %s:%d. Start IcebergServer.exe or choose SOLO."), *ServerIp, TcpPort);
 			DisconnectFromServer();
 			return false;
 		}
@@ -142,6 +142,7 @@ bool UCustomNetSubsystem::ConnectToServer(const FString& ServerIp, const FString
 	Sockets->ServerUdpAddr.sin_addr = ServerTcpAddr.sin_addr;
 
 	bConnected = true;
+	bSessionAccepted = false;
 	LastSnapshotServerTick = 0;
 	LatestSnapshotRecvTimeSec = FPlatformTime::Seconds();
 	SnapshotHistory.Clear();
@@ -156,33 +157,203 @@ bool UCustomNetSubsystem::ConnectToServer(const FString& ServerIp, const FString
 #endif
 }
 
+FString UCustomNetSubsystem::DiscoverLanServerIp(int32 UdpPort, int32 TimeoutMs)
+{
+#if PLATFORM_WINDOWS
+	if (Sockets == nullptr || !Sockets->bWsaStarted)
+	{
+		return TEXT("127.0.0.1");
+	}
+
+	SOCKET DiscSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (DiscSock == INVALID_SOCKET)
+	{
+		return TEXT("127.0.0.1");
+	}
+
+	int Broadcast = 1;
+	setsockopt(DiscSock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&Broadcast), sizeof(Broadcast));
+	u_long NonBlocking = 1;
+	ioctlsocket(DiscSock, FIONBIO, &NonBlocking);
+
+	IceBrawlerDSA::TCustomDynamicArray<uint8> ReqBuf;
+	if (IceBrawlerNet::FPacketSerializer::Serialize(IceBrawlerNet::EMessageType::UdpLanDiscoverReq, 0, 1, GetNowMs(), nullptr, 0, ReqBuf))
+	{
+		sockaddr_in LocalAddr{};
+		LocalAddr.sin_family = AF_INET;
+		LocalAddr.sin_port = htons(static_cast<uint16>(UdpPort));
+		inet_pton(AF_INET, "127.0.0.1", &LocalAddr.sin_addr);
+		sendto(DiscSock, reinterpret_cast<const char*>(ReqBuf.RawData()), static_cast<int>(ReqBuf.Size()), 0,
+			reinterpret_cast<const sockaddr*>(&LocalAddr), sizeof(LocalAddr));
+
+		sockaddr_in BcastAddr{};
+		BcastAddr.sin_family = AF_INET;
+		BcastAddr.sin_port = htons(static_cast<uint16>(UdpPort));
+		BcastAddr.sin_addr.s_addr = INADDR_BROADCAST;
+		sendto(DiscSock, reinterpret_cast<const char*>(ReqBuf.RawData()), static_cast<int>(ReqBuf.Size()), 0,
+			reinterpret_cast<const sockaddr*>(&BcastAddr), sizeof(BcastAddr));
+	}
+
+	FString FoundIp = TEXT("127.0.0.1");
+	fd_set ReadSet{};
+	FD_ZERO(&ReadSet);
+	FD_SET(DiscSock, &ReadSet);
+	timeval Tv{};
+	Tv.tv_sec = TimeoutMs / 1000;
+	Tv.tv_usec = (TimeoutMs % 1000) * 1000;
+	if (select(0, &ReadSet, nullptr, nullptr, &Tv) > 0)
+	{
+		uint8 RecvBuf[256]{};
+		sockaddr_in FromAddr{};
+		int FromLen = sizeof(FromAddr);
+		const int BytesRead = recvfrom(DiscSock, reinterpret_cast<char*>(RecvBuf), sizeof(RecvBuf), 0,
+			reinterpret_cast<sockaddr*>(&FromAddr), &FromLen);
+		IceBrawlerNet::FPacketHeader Hdr{};
+		if (BytesRead > 0 &&
+			IceBrawlerNet::FPacketDeserializer::ValidateHeader(RecvBuf, static_cast<size_t>(BytesRead), Hdr) &&
+			static_cast<IceBrawlerNet::EMessageType>(Hdr.MessageType) == IceBrawlerNet::EMessageType::UdpLanDiscoverAck)
+		{
+			char IpStr[64]{};
+			if (inet_ntop(AF_INET, &FromAddr.sin_addr, IpStr, sizeof(IpStr)) != nullptr)
+			{
+				FoundIp = UTF8_TO_TCHAR(IpStr);
+			}
+		}
+	}
+
+	closesocket(DiscSock);
+	return FoundIp;
+#else
+	return TEXT("127.0.0.1");
+#endif
+}
+
+bool UCustomNetSubsystem::ConnectToLanMatch(const FString& PlayerName)
+{
+	const FString Trimmed = PlayerName.TrimStartAndEnd();
+	if (Trimmed.IsEmpty())
+	{
+		LastErrorMessage = TEXT("Please enter your name before joining.");
+		return false;
+	}
+
+	const FString ServerIp = DiscoverLanServerIp(IceBrawlerNet::DEFAULT_UDP_PORT, 350);
+	if (!ConnectToServer(ServerIp, Trimmed, IceBrawlerNet::DEFAULT_TCP_PORT, IceBrawlerNet::DEFAULT_UDP_PORT))
+	{
+		LastErrorMessage = TEXT("No LAN server found. Make sure IcebergServer.exe is running on your LAN, or choose SOLO.");
+		return false;
+	}
+	return true;
+}
+
+void UCustomNetSubsystem::StopSoloServerProcess()
+{
+	if (SoloServerProc.IsValid())
+	{
+		if (FPlatformProcess::IsProcRunning(SoloServerProc))
+		{
+			FPlatformProcess::TerminateProc(SoloServerProc, true);
+		}
+		FPlatformProcess::CloseProc(SoloServerProc);
+		SoloServerProc.Reset();
+	}
+}
+
+bool UCustomNetSubsystem::FindFreeLocalPortPair(int32& OutTcpPort, int32& OutUdpPort) const
+{
+#if PLATFORM_WINDOWS
+	for (int32 Port = 17800; Port <= 17990; Port += 2)
+	{
+		SOCKET T = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		SOCKET U = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+		if (T == INVALID_SOCKET || U == INVALID_SOCKET)
+		{
+			if (T != INVALID_SOCKET) closesocket(T);
+			if (U != INVALID_SOCKET) closesocket(U);
+			continue;
+		}
+
+		sockaddr_in TcpAddr{};
+		TcpAddr.sin_family = AF_INET;
+		TcpAddr.sin_addr.s_addr = INADDR_ANY;
+		TcpAddr.sin_port = htons(static_cast<uint16>(Port));
+
+		sockaddr_in UdpAddr{};
+		UdpAddr.sin_family = AF_INET;
+		UdpAddr.sin_addr.s_addr = INADDR_ANY;
+		UdpAddr.sin_port = htons(static_cast<uint16>(Port + 1));
+
+		const bool bTcpOk = (bind(T, reinterpret_cast<sockaddr*>(&TcpAddr), sizeof(TcpAddr)) == 0);
+		const bool bUdpOk = (bind(U, reinterpret_cast<sockaddr*>(&UdpAddr), sizeof(UdpAddr)) == 0);
+		closesocket(T);
+		closesocket(U);
+		if (bTcpOk && bUdpOk)
+		{
+			OutTcpPort = Port;
+			OutUdpPort = Port + 1;
+			return true;
+		}
+	}
+#endif
+	OutTcpPort = IceBrawlerNet::DEFAULT_TCP_PORT;
+	OutUdpPort = IceBrawlerNet::DEFAULT_UDP_PORT;
+	return false;
+}
+
 bool UCustomNetSubsystem::StartLocalServerAndPlay(const FString& PlayerName)
 {
-	bAutoForceStartOnAck = true;
-	if (ConnectToServer(TEXT("127.0.0.1"), PlayerName))
-	{
-		return true;
-	}
+	const FString CleanName = PlayerName.TrimStartAndEnd().IsEmpty() ? TEXT("Player") : PlayerName.TrimStartAndEnd();
+	DisconnectFromServer();
 
 	const FString ServerExe = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("ServerApp/IcebergServer.exe"));
 	if (!FPaths::FileExists(ServerExe))
 	{
-		bAutoForceStartOnAck = false;
+		bAutoStartSoloOnAck = false;
+		bIsSoloPractice = false;
 		LastErrorMessage = FString::Printf(TEXT("Missing server executable at: %s"), *ServerExe);
 		return false;
 	}
 
-	FPlatformProcess::CreateProc(*ServerExe, nullptr, true, false, false, nullptr, 0, *FPaths::GetPath(ServerExe), nullptr);
+	int32 SoloTcpPort = 17800;
+	int32 SoloUdpPort = 17801;
+	FindFreeLocalPortPair(SoloTcpPort, SoloUdpPort);
 
-	for (int32 Attempt = 0; Attempt < 8; ++Attempt)
+	const FString Args = FString::Printf(TEXT("--tcp %d --udp %d --solo"), SoloTcpPort, SoloUdpPort);
+	FProcHandle LaunchedProc = FPlatformProcess::CreateProc(
+		*ServerExe,
+		*Args,
+		false,
+		true,
+		true,
+		nullptr,
+		0,
+		*FPaths::GetPath(ServerExe),
+		nullptr);
+	if (!LaunchedProc.IsValid())
 	{
-		FPlatformProcess::Sleep(0.15f);
-		if (ConnectToServer(TEXT("127.0.0.1"), PlayerName))
+		LastErrorMessage = TEXT("Failed to launch local Solo practice server.");
+		return false;
+	}
+
+	for (int32 Attempt = 0; Attempt < 40; ++Attempt)
+	{
+		FPlatformProcess::Sleep(0.03f);
+		if (ConnectToServer(TEXT("127.0.0.1"), CleanName, SoloTcpPort, SoloUdpPort))
 		{
+			SoloServerProc = LaunchedProc;
+			bAutoStartSoloOnAck = true;
+			bIsSoloPractice = true;
 			return true;
 		}
 	}
-	bAutoForceStartOnAck = false;
+
+	if (FPlatformProcess::IsProcRunning(LaunchedProc))
+	{
+		FPlatformProcess::TerminateProc(LaunchedProc, true);
+	}
+	FPlatformProcess::CloseProc(LaunchedProc);
+	bAutoStartSoloOnAck = false;
+	bIsSoloPractice = false;
 	return false;
 }
 
@@ -203,10 +374,16 @@ void UCustomNetSubsystem::DisconnectFromServer()
 		}
 	}
 #endif
-	const bool WasConnected = bConnected;
+	StopSoloServerProcess();
+	const bool WasAccepted = bSessionAccepted;
 	bConnected = false;
+	bSessionAccepted = false;
+	bAutoStartSoloOnAck = false;
+	bIsSoloPractice = false;
+	LockedCharactersMask = 0;
 	LocalPlayerId = 0;
-	if (WasConnected)
+	CurrentPhase = EGameMatchPhase::Matchmaking;
+	if (WasAccepted)
 	{
 		OnConnectionStatusChanged.Broadcast(false, 0);
 	}
@@ -237,6 +414,8 @@ void UCustomNetSubsystem::PollTcp()
 		return;
 	}
 
+	bool bRemoteClosed = false;
+	bool bSocketError = false;
 	uint8 TempBuf[2048];
 	while (true)
 	{
@@ -251,21 +430,21 @@ void UCustomNetSubsystem::PollTcp()
 		}
 		else if (BytesRead == 0)
 		{
-			DisconnectFromServer();
-			return;
+			bRemoteClosed = true;
+			break;
 		}
 		else
 		{
 			const int Err = WSAGetLastError();
 			if (Err != WSAEWOULDBLOCK)
 			{
-				DisconnectFromServer();
+				bSocketError = true;
 			}
 			break;
 		}
 	}
 
-	while (TcpRecvBuffer.Size() >= sizeof(IceBrawlerNet::FPacketHeader))
+	while (bConnected && TcpRecvBuffer.Size() >= sizeof(IceBrawlerNet::FPacketHeader))
 	{
 		IceBrawlerNet::FPacketHeader Header{};
 		std::memcpy(&Header, TcpRecvBuffer.RawData(), sizeof(IceBrawlerNet::FPacketHeader));
@@ -284,11 +463,24 @@ void UCustomNetSubsystem::PollTcp()
 		NetStats.PacketsReceived++;
 		const uint8* PayloadPtr = (Header.PayloadLength > 0) ? (TcpRecvBuffer.RawData() + sizeof(IceBrawlerNet::FPacketHeader)) : nullptr;
 		HandleTcpPacket(Header, PayloadPtr, Header.PayloadLength);
+		if (!bConnected)
+		{
+			break;
+		}
 
 		for (size_t i = 0; i < TotalSize; ++i)
 		{
 			TcpRecvBuffer.RemoveAt(0);
 		}
+	}
+
+	if (bConnected && (bRemoteClosed || bSocketError))
+	{
+		if (!bSessionAccepted && LastErrorMessage.IsEmpty())
+		{
+			LastErrorMessage = TEXT("Unable to join the match (server full or unavailable).");
+		}
+		DisconnectFromServer();
 	}
 #endif
 }
@@ -333,9 +525,20 @@ void UCustomNetSubsystem::PollUdp()
 					LatestWorldSnapshot = Snap;
 					SnapshotHistory.OverwriteEnqueue({NowSec, Snap});
 
-					CurrentPhase = static_cast<EGameMatchPhase>(Snap.MatchPhase);
-					CurrentRound = Snap.CurrentRound;
-					RemainingTimeSec = Snap.RemainingTimeSec;
+					const EGameMatchPhase UdpPhase = static_cast<EGameMatchPhase>(Snap.MatchPhase);
+					// Never let an in-flight UDP 'Playing' packet overwrite a reliable TCP RoundResults/FinalResults/MatchFailed transition
+					const bool bTcpResultsLocked = (CurrentPhase == EGameMatchPhase::RoundResults ||
+						CurrentPhase == EGameMatchPhase::FinalResults ||
+						CurrentPhase == EGameMatchPhase::MatchFailed);
+					if (!bTcpResultsLocked || UdpPhase == CurrentPhase || static_cast<int32>(Snap.CurrentRound) > CurrentRound)
+					{
+						CurrentPhase = UdpPhase;
+					}
+					if (CurrentPhase != EGameMatchPhase::FinalResults)
+					{
+						CurrentRound = Snap.CurrentRound;
+						RemainingTimeSec = Snap.RemainingTimeSec;
+					}
 					ActivePlayerCount = Snap.ActivePlayers;
 					NetStats.PacketsReceived++;
 
@@ -347,6 +550,8 @@ void UCustomNetSubsystem::PollUdp()
 							if (View.PlayerId == static_cast<int32>(Snap.Players[i].PlayerId))
 							{
 								View.Health = Snap.Players[i].Health;
+								View.Stamina = Snap.Players[i].Stamina;
+								View.bIsExhausted = (Snap.Players[i].IsExhausted != 0);
 								View.TotalScore = Snap.Players[i].TotalScore;
 								View.bIsEliminated = (Snap.Players[i].IsEliminated != 0);
 								break;
@@ -375,19 +580,45 @@ void UCustomNetSubsystem::HandleTcpPacket(const IceBrawlerNet::FPacketHeader& He
 	{
 		std::memcpy(&LocalPlayerId, Payload, sizeof(uint32));
 		OnConnectionStatusChanged.Broadcast(true, static_cast<int32>(LocalPlayerId));
-		if (bAutoForceStartOnAck)
+		if (bAutoStartSoloOnAck)
 		{
-			bAutoForceStartOnAck = false;
-			SendForceStartMatch();
+			bAutoStartSoloOnAck = false;
+			SendStartSoloPractice();
 		}
+	}
+	else if (Type == IceBrawlerNet::EMessageType::TcpConnectReject)
+	{
+		FString RejectMsg = TEXT("That name is already taken. Please enter a different name.");
+		if (Payload != nullptr && PayloadLen > 0)
+		{
+			TArray<char> Buf;
+			Buf.SetNumZeroed(PayloadLen + 1);
+			std::memcpy(Buf.GetData(), Payload, PayloadLen);
+			const FString Parsed = FString(UTF8_TO_TCHAR(Buf.GetData())).TrimStartAndEnd();
+			if (!Parsed.IsEmpty())
+			{
+				RejectMsg = Parsed;
+			}
+		}
+		LastErrorMessage = RejectMsg;
+		DisconnectFromServer();
+		return;
 	}
 	else if ((Type == IceBrawlerNet::EMessageType::TcpMatchmakingState || Type == IceBrawlerNet::EMessageType::TcpLobbyState) &&
 			 PayloadLen == sizeof(IceBrawlerNet::FLobbyStatePayload))
 	{
 		IceBrawlerNet::FLobbyStatePayload Lobby{};
 		std::memcpy(&Lobby, Payload, sizeof(Lobby));
+		bSessionAccepted = true;
 		CurrentPhase = static_cast<EGameMatchPhase>(Lobby.MatchPhase);
 		RemainingTimeSec = Lobby.CountdownSec;
+		LockedCharactersMask = Lobby.LockedCharactersMask;
+		bIsSoloPractice = (Lobby.IsSoloPractice != 0);
+
+		if (CurrentPhase == EGameMatchPhase::MatchFailed)
+		{
+			LastErrorMessage = TEXT("Matchmaking failed: minimum 3 players are required to start a match.");
+		}
 
 		CachedPlayers.Reset();
 		for (uint8 i = 0; i < Lobby.PlayerCount && i < IceBrawlerNet::MAX_PLAYERS; ++i)
@@ -405,6 +636,7 @@ void UCustomNetSubsystem::HandleTcpPacket(const IceBrawlerNet::FPacketHeader& He
 	{
 		CurrentPhase = EGameMatchPhase::Playing;
 		CurrentRound = Payload[0];
+		RemainingTimeSec = IceBrawlerNet::ROUND_DURATION_SEC;
 		OnRoundStarted.Broadcast(CurrentRound);
 	}
 	else if (Type == IceBrawlerNet::EMessageType::TcpCombatEvent && PayloadLen == sizeof(IceBrawlerNet::FCombatEventPayload))
@@ -426,6 +658,7 @@ void UCustomNetSubsystem::HandleTcpPacket(const IceBrawlerNet::FPacketHeader& He
 		std::memcpy(&EndData, Payload, sizeof(EndData));
 		const bool bFinal = (Type == IceBrawlerNet::EMessageType::TcpMatchEnd);
 		CurrentPhase = bFinal ? EGameMatchPhase::FinalResults : EGameMatchPhase::RoundResults;
+		RemainingTimeSec = bFinal ? 0.0f : IceBrawlerNet::ROUND_RESULTS_DURATION_SEC;
 
 		TArray<FClientPlayerView> Ranked;
 		for (uint8 i = 0; i < EndData.PlayerCount && i < IceBrawlerNet::MAX_PLAYERS; ++i)
@@ -436,9 +669,23 @@ void UCustomNetSubsystem::HandleTcpPacket(const IceBrawlerNet::FPacketHeader& He
 			V.Animal = static_cast<EAnimalChoice>(EndData.Entries[i].AnimalType);
 			V.Placement = EndData.Entries[i].Placement;
 			V.Health = EndData.Entries[i].RemainingHealth;
+			V.bIsEliminated = (EndData.Entries[i].WasEliminated != 0);
 			V.PointsAwarded = EndData.Entries[i].PointsAwarded;
 			V.TotalScore = EndData.Entries[i].TotalScore;
 			Ranked.Add(V);
+
+			for (FClientPlayerView& Cached : CachedPlayers)
+			{
+				if (Cached.PlayerId == V.PlayerId)
+				{
+					Cached.Health = V.Health;
+					Cached.bIsEliminated = V.bIsEliminated;
+					Cached.TotalScore = V.TotalScore;
+					Cached.Placement = V.Placement;
+					Cached.PointsAwarded = V.PointsAwarded;
+					break;
+				}
+			}
 		}
 		OnRoundOrMatchEnded.Broadcast(bFinal, static_cast<int32>(EndData.WinnerPlayerId), Ranked);
 	}
@@ -479,13 +726,39 @@ bool UCustomNetSubsystem::SendTcpPacket(IceBrawlerNet::EMessageType Type, const 
 
 void UCustomNetSubsystem::SendSelectCharacter(EAnimalChoice Animal)
 {
+	SendLockCharacter(Animal);
+}
+
+void UCustomNetSubsystem::SendPreviewCharacter(EAnimalChoice Animal)
+{
+	const uint8 Payload[2] = { static_cast<uint8>(Animal), 0 };
+	SendTcpPacket(IceBrawlerNet::EMessageType::TcpSelectCharacterReq, Payload, 2);
+}
+
+void UCustomNetSubsystem::SendLockCharacter(EAnimalChoice Animal)
+{
+	const uint8 Payload[2] = { static_cast<uint8>(Animal), 1 };
+	SendTcpPacket(IceBrawlerNet::EMessageType::TcpSelectCharacterReq, Payload, 2);
+}
+
+bool UCustomNetSubsystem::IsCharacterLocked(EAnimalChoice Animal) const
+{
 	const uint8 Val = static_cast<uint8>(Animal);
-	SendTcpPacket(IceBrawlerNet::EMessageType::TcpSelectCharacterReq, &Val, 1);
+	if (Val < 1 || Val > 5)
+	{
+		return false;
+	}
+	return (LockedCharactersMask & static_cast<uint8>(1 << Val)) != 0;
 }
 
 void UCustomNetSubsystem::SendForceStartMatch()
 {
 	SendTcpPacket(IceBrawlerNet::EMessageType::TcpForceStart, nullptr, 0);
+}
+
+void UCustomNetSubsystem::SendStartSoloPractice()
+{
+	SendTcpPacket(IceBrawlerNet::EMessageType::TcpStartSoloPractice, nullptr, 0);
 }
 
 void UCustomNetSubsystem::SendGameplayInput(float MoveForward, float MoveRight, float ControlYawDeg, uint8 ButtonsMask)
@@ -549,11 +822,16 @@ bool UCustomNetSubsystem::GetInterpolatedSnapshot(uint32 PlayerId, IceBrawlerNet
 
 	const double NowSec = FPlatformTime::Seconds();
 
-	// Local player: minimal-latency bounded velocity dead-reckoning for snappy movement response
+	// Local player: minimal-latency bounded velocity dead-reckoning (disabled during knockback/elimination to avoid snap/jitter)
 	if (PlayerId == LocalPlayerId)
 	{
 		OutState = *LatestP;
-		const float ExtraDt = static_cast<float>(FMath::Clamp(NowSec - LatestSnapshotRecvTimeSec, 0.0, 0.025));
+		const bool bDisableExtrap = (OutState.IsEliminated != 0) ||
+			(OutState.ActionState == static_cast<uint8>(IceBrawlerNet::EActionState::Knockdown)) ||
+			(FMath::Abs(OutState.VelX) + FMath::Abs(OutState.VelY) > 900.0f);
+		const float ExtraDt = bDisableExtrap
+			? 0.0f
+			: static_cast<float>(FMath::Clamp(NowSec - LatestSnapshotRecvTimeSec, 0.0, 0.015));
 		OutState.PosX += OutState.VelX * ExtraDt;
 		OutState.PosY += OutState.VelY * ExtraDt;
 		if (FMath::Abs(OutState.VelZ) > 5.0f)

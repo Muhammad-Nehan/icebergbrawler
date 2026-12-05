@@ -22,21 +22,22 @@ namespace IceBrawlerServer
 		// Movement & Ice Physics (UE units: cm/s)
 		float WalkMaxSpeed = 480.0f;
 		float SprintMaxSpeed = 820.0f;
-		float GroundAccel = 2450.0f;
-		float IceGroundFriction = 1.95f;    // Slick alpine ice with crisp counter-steering
-		float TurnBrakingBoost = 1.85f;     // Extra bite when digging edges to reverse/turn cleanly
+		float GroundAccel = 2250.0f;
+		float IceGroundFriction = 1.38f;    // Smooth alpine ice glide with controllable momentum
+		float TurnBrakingBoost = 2.20f;     // Crisp counter-steering edge bite when reversing direction
 		float AirControlAccel = 680.0f;
 		float JumpVelocityZ = 620.0f;
 		float GravityZ = -1850.0f;
 		float CoyoteTimeSec = 0.13f;
 		float InputBufferSec = 0.14f;
 
-		// Combat & Health
+		// Combat & Health (Low damage ~3-4 HP; positioning & ring-outs decide rounds)
 		uint8_t MaxHealth = 100;
-		uint8_t PunchDamage = 6;
-		uint8_t KickDamage = 9;
-		float AttackRangeCm = 155.0f;
-		float AttackConeCos = 0.25f;        // ~75 degree forgiving forward cleave
+		uint8_t PunchDamage = 3;
+		uint8_t KickDamage = 4;
+		uint8_t SprintCollisionDamage = 4;
+		float AttackRangeCm = 162.0f;
+		float AttackConeCos = 0.20f;        // ~78 degree forgiving forward cleave
 		float AttackCooldownSec = 0.44f;
 		float PunchLungeSpeed = 230.0f;
 		float KickLungeSpeed = 320.0f;
@@ -44,23 +45,45 @@ namespace IceBrawlerServer
 		float DefendCooldownSec = 0.85f;
 		float DefendMaxHoldSec = 2.20f;
 		float ParryWindowSec = 0.26f;
-		float DefendDamageScale = 0.20f;
-		float DefendKnockbackScale = 0.30f;
+		float DefendDamageScale = 0.25f;
+		float DefendKnockbackScale = 0.28f;
 
 		float DodgeCooldownSec = 1.45f;
 		float DodgeDurationSec = 0.30f;
 		float DodgeImpulseSpeed = 880.0f;
 
 		// Knockback, Low-HP Scaling & Knockdown
-		float PunchKnockback = 580.0f;
-		float KickKnockback = 790.0f;
-		float SprintCollisionKnockback = 960.0f;
+		float PunchKnockback = 520.0f;
+		float KickKnockback = 720.0f;
+		float SprintCollisionKnockback = 840.0f;
 		float SprintSelfMomentumKeep = 0.48f;
 		float SprintChargeCooldownSec = 0.48f;
-		float KnockdownThresholdSpeed = 760.0f;
-		float KnockdownDurationSec = 1.25f;
+		float KnockdownThresholdSpeed = 820.0f;
+		float KnockdownDurationSec = 0.95f;
+		float MaxKnockbackSpeed2D = 1450.0f;
 		float HitstunDurationSec = 0.22f;
 		float ZeroHpRecoveryWindowSec = 1.80f;
+
+		// Stamina & Fatigue
+		float MaxStamina = 100.0f;
+		float StaminaSprintDrainPerSec = 26.0f;      // ~3.85s continuous sprint from full to empty
+		float StaminaPunchCost = 11.0f;
+		float StaminaKickCost = 16.0f;
+		float StaminaDodgeCost = 16.0f;
+		float StaminaJumpCost = 6.0f;
+		float StaminaIdleRegenPerSec = 26.0f;        // Fast recovery when catching breath standing still
+		float StaminaWalkRegenPerSec = 15.0f;        // Moderate recovery while walking
+		float StaminaRegenDelaySec = 0.55f;          // Delay after spending stamina
+		float StaminaExhaustedDelaySec = 0.70f;      // Brief extra breath pause upon hitting 0
+		float StaminaRecoverThreshold = 30.0f;       // Must recover to 30% to clear Exhausted state
+		float StaminaLowThreshold = 25.0f;           // Mild fatigue ramp below 25% even before full exhaustion
+
+		float ExhaustedWalkSpeedScale = 0.62f;       // Noticeably slower walking while exhausted
+		float ExhaustedAccelScale = 0.72f;
+		float ExhaustedAttackCooldownScale = 1.65f;  // Slower attack cadence while exhausted
+		float ExhaustedAttackAnimScale = 1.60f;      // Slower attack swing duration while exhausted
+		float ExhaustedAttackLungeScale = 0.60f;     // Weaker attack lunge while exhausted
+		float ExhaustedDodgeSpeedScale = 0.72f;      // Shorter dodge dash while exhausted
 
 		static inline FAnimalPhysicsProfile GetProfileForAnimal(IceBrawlerNet::EAnimalType Animal)
 		{

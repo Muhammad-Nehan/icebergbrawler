@@ -30,6 +30,25 @@ int main()
 	Bytes[0] = 0x00;
 	assert(!FPacketDeserializer::ValidateHeader(Bytes.RawData(), Bytes.Size(), Header));
 
+	// World snapshot stamina & exhausted state round-trip
+	FWorldSnapshotPayload SnapIn{};
+	SnapIn.ServerTick = 123;
+	SnapIn.MatchPhase = static_cast<uint8_t>(EMatchPhase::Playing);
+	SnapIn.PlayerCount = 1;
+	SnapIn.Players[0].PlayerId = 42;
+	SnapIn.Players[0].Health = 88;
+	SnapIn.Players[0].Stamina = 14;
+	SnapIn.Players[0].IsExhausted = 1;
+
+	IceBrawlerDSA::TCustomDynamicArray<uint8_t> SnapBytes;
+	assert(FPacketSerializer::SerializeStruct(EMessageType::UdpWorldSnapshot, 0, 99, 654321, SnapIn, SnapBytes));
+	FPacketHeader SnapHdr{};
+	FWorldSnapshotPayload SnapOut{};
+	assert(FPacketDeserializer::ExtractPayload(SnapBytes.RawData(), SnapBytes.Size(), SnapHdr, SnapOut));
+	assert(SnapOut.Players[0].Health == 88);
+	assert(SnapOut.Players[0].Stamina == 14);
+	assert(SnapOut.Players[0].IsExhausted == 1);
+
 	std::printf("All Shared Net serialization tests PASSED!\n");
 	return 0;
 }

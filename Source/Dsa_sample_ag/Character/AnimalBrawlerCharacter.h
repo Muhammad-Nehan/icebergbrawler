@@ -27,6 +27,7 @@ public:
 	void ApplyServerSnapshot(const IceBrawlerNet::FPlayerSnapshot& Snap, float DeltaTime);
 	void TriggerImpactFeedback(float Intensity);
 	void SkipLocalEliminationAnimation();
+	void SetPendingGameInputMode(bool bPending) { bPendingGameInputMode = bPending; }
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Character")
 	int32 GetNetworkPlayerId() const { return NetworkPlayerId; }
@@ -36,6 +37,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Character")
 	int32 GetCurrentHealth() const { return CurrentHealth; }
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Character")
+	int32 GetCurrentStamina() const { return CurrentStamina; }
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Character")
+	bool IsExhausted() const { return bIsExhausted; }
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Character")
 	bool IsEliminated() const { return bEliminated; }
@@ -94,6 +101,8 @@ private:
 	EAnimalChoice AnimalChoice = EAnimalChoice::None;
 	FString PlayerDisplayName;
 	int32 CurrentHealth = 100;
+	int32 CurrentStamina = 100;
+	bool bIsExhausted = false;
 	bool bEliminated = false;
 	bool bSkippedElimAnim = false;
 	uint8 CurrentActionState = 0;
@@ -119,6 +128,7 @@ private:
 	FRotator TargetServerRot = FRotator::ZeroRotator;
 	bool bHasReceivedSnapshot = false;
 	bool bHasTriggeredSeaSplash = false;
+	bool bPendingGameInputMode = false;
 	float InputSendAccum = 0.0f;
 
 	// Procedural animation & camera feel state

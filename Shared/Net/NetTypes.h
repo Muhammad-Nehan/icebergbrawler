@@ -8,9 +8,9 @@ namespace IceBrawlerNet
 	constexpr uint16_t DEFAULT_TCP_PORT = 7777;
 	constexpr uint16_t DEFAULT_UDP_PORT = 7778;
 	constexpr int MAX_PLAYERS = 5;
-	constexpr int MIN_PLAYERS_TO_START = 1; // Temporarily 1 for solo testing
+	constexpr int MIN_PLAYERS_TO_START = 3;
 	constexpr int TOTAL_ROUNDS = 3;
-	constexpr float MATCHMAKING_DURATION_SEC = 120.0f;
+	constexpr float MATCHMAKING_DURATION_SEC = 60.0f;
 	constexpr float LOBBY_DURATION_SEC = 30.0f;
 	constexpr float ROUND_DURATION_SEC = 180.0f;
 	constexpr float ROUND_RESULTS_DURATION_SEC = 6.0f;
@@ -87,10 +87,14 @@ namespace IceBrawlerNet
 		TcpPing = 13,
 		TcpPong = 14,
 		TcpForceStart = 15,
+		TcpStartSoloPractice = 16,
+		TcpConnectReject = 17,
 
 		// Real-time UDP messages
 		UdpClientInput = 101,
-		UdpWorldSnapshot = 102
+		UdpWorldSnapshot = 102,
+		UdpLanDiscoverReq = 103,
+		UdpLanDiscoverAck = 104
 	};
 
 #pragma pack(push, 1)
@@ -120,6 +124,8 @@ namespace IceBrawlerNet
 		uint8_t ActionState = 0;
 		uint8_t Health = 100;
 		uint8_t IsEliminated = 0;
+		uint8_t Stamina = 100;
+		uint8_t IsExhausted = 0;
 		float PosX = 0.0f;
 		float PosY = 0.0f;
 		float PosZ = 0.0f;
@@ -156,7 +162,7 @@ namespace IceBrawlerNet
 		uint8_t MatchPhase = 0;
 		uint8_t PlayerCount = 0;
 		uint8_t LockedCharactersMask = 0;
-		uint8_t Reserved = 0;
+		uint8_t IsSoloPractice = 0;
 		float CountdownSec = 0.0f;
 		FLobbyPlayerInfo Players[MAX_PLAYERS]{};
 	};
@@ -172,7 +178,7 @@ namespace IceBrawlerNet
 		uint8_t FirstPlaces = 0;
 		uint8_t SecondPlaces = 0;
 		uint8_t ThirdPlaces = 0;
-		uint8_t Reserved = 0;
+		uint8_t WasEliminated = 0;
 		char PlayerName[24]{};
 	};
 

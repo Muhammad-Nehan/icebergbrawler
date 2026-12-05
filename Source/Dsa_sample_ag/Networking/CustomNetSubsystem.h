@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "HAL/PlatformProcess.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Tickable.h"
 #include "Net/NetTypes.h"
@@ -56,6 +57,12 @@ struct FClientPlayerView
 	int32 Health = 100;
 
 	UPROPERTY(BlueprintReadOnly, Category = "IceBrawler|Network")
+	int32 Stamina = 100;
+
+	UPROPERTY(BlueprintReadOnly, Category = "IceBrawler|Network")
+	bool bIsExhausted = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "IceBrawler|Network")
 	int32 TotalScore = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "IceBrawler|Network")
@@ -92,10 +99,15 @@ public:
 	bool ConnectToServer(const FString& ServerIp, const FString& PlayerName, int32 TcpPort = 7777, int32 UdpPort = 7778);
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	bool ConnectToLanMatch(const FString& PlayerName);
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
 	bool StartLocalServerAndPlay(const FString& PlayerName);
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
 	FString GetLastErrorMessage() const { return LastErrorMessage; }
+
+	void SetLastErrorMessage(const FString& InMessage) { LastErrorMessage = InMessage; }
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
 	void DisconnectFromServer();
@@ -104,10 +116,27 @@ public:
 	void SendSelectCharacter(EAnimalChoice Animal);
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	void SendPreviewCharacter(EAnimalChoice Animal);
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	void SendLockCharacter(EAnimalChoice Animal);
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
 	void SendForceStartMatch();
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
-	bool IsConnected() const { return bConnected; }
+	void SendStartSoloPractice();
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	bool IsConnected() const { return bConnected && bSessionAccepted; }
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	bool IsSoloPractice() const { return bIsSoloPractice; }
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	bool IsCharacterLocked(EAnimalChoice Animal) const;
+
+	uint8 GetLockedCharactersMask() const { return LockedCharactersMask; }
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
 	int32 GetLocalPlayerId() const { return static_cast<int32>(LocalPlayerId); }
@@ -160,7 +189,10 @@ private:
 	FPimplSockets* Sockets = nullptr;
 
 	bool bConnected = false;
-	bool bAutoForceStartOnAck = false;
+	bool bSessionAccepted = false;
+	bool bAutoStartSoloOnAck = false;
+	bool bIsSoloPractice = false;
+	uint8 LockedCharactersMask = 0;
 	FString LastErrorMessage;
 	uint32 LocalPlayerId = 0;
 	uint32 OutTcpSeq = 1;
@@ -172,8 +204,10 @@ private:
 
 	EGameMatchPhase CurrentPhase = EGameMatchPhase::Matchmaking;
 	int32 CurrentRound = 1;
-	float RemainingTimeSec = 120.0f;
+	float RemainingTimeSec = 60.0f;
 	int32 ActivePlayerCount = 0;
+
+	FProcHandle SoloServerProc;
 
 	TArray<FClientPlayerView> CachedPlayers;
 	IceBrawlerNet::FNetworkStats NetStats{};
@@ -183,6 +217,9 @@ private:
 
 	void PollTcp();
 	void PollUdp();
+	void StopSoloServerProcess();
+	bool FindFreeLocalPortPair(int32& OutTcpPort, int32& OutUdpPort) const;
+	FString DiscoverLanServerIp(int32 UdpPort = IceBrawlerNet::DEFAULT_UDP_PORT, int32 TimeoutMs = 350);
 	void HandleTcpPacket(const IceBrawlerNet::FPacketHeader& Header, const uint8* Payload, uint16 PayloadLen);
 	bool SendTcpPacket(IceBrawlerNet::EMessageType Type, const void* Payload, uint16 Length);
 	uint32 GetNowMs() const;

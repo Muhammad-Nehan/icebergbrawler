@@ -4,7 +4,27 @@
 #include "Core/IceBrawlerGameConfig.h"
 #include "UI/IceBrawlerHUD.h"
 #include "Camera/CameraActor.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Kismet/GameplayStatics.h"
+#include "TimerManager.h"
+#include "Widgets/SWindow.h"
+
+static bool IsGameModeViewportActive(UWorld* World)
+{
+	if (World == nullptr || World->WorldType != EWorldType::PIE || !FSlateApplication::IsInitialized())
+	{
+		return true;
+	}
+	UGameViewportClient* GVC = World->GetGameViewport();
+	TSharedPtr<SWindow> MyWin = GVC ? GVC->GetWindow() : nullptr;
+	if (!MyWin.IsValid())
+	{
+		return true;
+	}
+	return MyWin == FSlateApplication::Get().GetActiveTopLevelWindow();
+}
 
 AIceBrawlerGameMode::AIceBrawlerGameMode()
 {
@@ -55,6 +75,10 @@ void AIceBrawlerGameMode::BeginPlay()
 
 void AIceBrawlerGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (GetWorld() != nullptr)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SpectatorSwitchTimer);
+	}
 	if (UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr)
 	{
 		Net->OnConnectionStatusChanged.RemoveDynamic(this, &AIceBrawlerGameMode::HandleConnectionStatusChanged);
@@ -91,9 +115,18 @@ void AIceBrawlerGameMode::ApplyMenuOrShowcaseCamera(bool bLobbyShowcase)
 
 	if (PC != nullptr)
 	{
-		PC->SetViewTarget(MenuCameraActor);
-		PC->SetInputMode(FInputModeGameAndUI());
-		PC->bShowMouseCursor = true;
+		if (PC->GetViewTarget() != MenuCameraActor)
+		{
+			PC->SetViewTarget(MenuCameraActor);
+		}
+		if (!PC->bShowMouseCursor)
+		{
+			PC->bShowMouseCursor = true;
+			if (IsGameModeViewportActive(GetWorld()))
+			{
+				PC->SetInputMode(FInputModeGameAndUI());
+			}
+		}
 	}
 }
 
@@ -105,6 +138,16 @@ void AIceBrawlerGameMode::DestroyLobbyPreview()
 		LobbyPreviewActor = nullptr;
 	}
 	ActivePreviewChoice = EAnimalChoice::None;
+	LobbyPreviewYawDeg = -146.0f;
+}
+
+void AIceBrawlerGameMode::AddLobbyPreviewYaw(float DeltaYawDeg)
+{
+	LobbyPreviewYawDeg = FRotator::NormalizeAxis(LobbyPreviewYawDeg + DeltaYawDeg);
+	if (LobbyPreviewActor != nullptr)
+	{
+		LobbyPreviewActor->SetActorRotation(FRotator(0.0f, LobbyPreviewYawDeg, 0.0f));
+	}
 }
 
 void AIceBrawlerGameMode::PreviewLobbyAnimal(EAnimalChoice Choice)
@@ -117,7 +160,7 @@ void AIceBrawlerGameMode::PreviewLobbyAnimal(EAnimalChoice Choice)
 	ApplyMenuOrShowcaseCamera(true);
 
 	const FVector ShowcaseLoc(-60.0f, 30.0f, 92.0f);
-	const FRotator ShowcaseRot(0.0f, -146.0f, 0.0f);
+	const FRotator ShowcaseRot(0.0f, LobbyPreviewYawDeg, 0.0f);
 	const bool bAnimalChanged = (ActivePreviewChoice != Choice) || (LobbyPreviewActor == nullptr);
 
 	if (LobbyPreviewActor == nullptr)
@@ -139,6 +182,7 @@ void AIceBrawlerGameMode::PreviewLobbyAnimal(EAnimalChoice Choice)
 		ActivePreviewChoice = Choice;
 		LobbyPreviewActor->ConfigurePlayer(0, false, Choice, TEXT(""), GameConfig);
 		LobbyPreviewActor->SetLobbyShowcaseMode(true);
+		LobbyPreviewActor->SetActorRotation(ShowcaseRot);
 	}
 }
 
@@ -146,6 +190,10 @@ void AIceBrawlerGameMode::HandleConnectionStatusChanged(bool bConnected, int32 /
 {
 	if (!bConnected)
 	{
+		if (GetWorld() != nullptr)
+		{
+			GetWorld()->GetTimerManager().ClearTimer(SpectatorSwitchTimer);
+		}
 		DestroyLobbyPreview();
 		SpawnedCharacters.ForEach([](const uint32& /*Key*/, AAnimalBrawlerCharacter*& Char)
 		{
@@ -162,6 +210,10 @@ void AIceBrawlerGameMode::HandleConnectionStatusChanged(bool bConnected, int32 /
 
 void AIceBrawlerGameMode::HandleLobbyUpdated(EGameMatchPhase Phase, float /*CountdownSec*/, const TArray<FClientPlayerView>& Players)
 {
+	if (Phase != EGameMatchPhase::Playing && GetWorld() != nullptr)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SpectatorSwitchTimer);
+	}
 	if (Phase == EGameMatchPhase::Lobby)
 	{
 		UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr;
@@ -179,7 +231,10 @@ void AIceBrawlerGameMode::HandleLobbyUpdated(EGameMatchPhase Phase, float /*Coun
 		{
 			Desired = EAnimalChoice::PolarBear;
 		}
-		PreviewLobbyAnimal(Desired);
+		if (LobbyPreviewActor == nullptr || ActivePreviewChoice != Desired)
+		{
+			PreviewLobbyAnimal(Desired);
+		}
 	}
 	else if (Phase == EGameMatchPhase::Matchmaking)
 	{
@@ -189,16 +244,26 @@ void AIceBrawlerGameMode::HandleLobbyUpdated(EGameMatchPhase Phase, float /*Coun
 	else if (Phase != EGameMatchPhase::Playing)
 	{
 		DestroyLobbyPreview();
-		if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+		if (Phase != EGameMatchPhase::RoundResults)
 		{
-			PC->SetInputMode(FInputModeGameAndUI());
-			PC->bShowMouseCursor = true;
+			if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+			{
+				PC->bShowMouseCursor = true;
+				if (IsGameModeViewportActive(GetWorld()))
+				{
+					PC->SetInputMode(FInputModeGameAndUI());
+				}
+			}
 		}
 	}
 }
 
 void AIceBrawlerGameMode::HandleRoundStarted(int32 /*RoundNumber*/)
 {
+	if (GetWorld() != nullptr)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SpectatorSwitchTimer);
+	}
 	DestroyLobbyPreview();
 	if (ArenaActor != nullptr)
 	{
@@ -256,8 +321,21 @@ void AIceBrawlerGameMode::SpawnOrResetPlayers()
 				PC->Possess(Char);
 				PC->SetViewTarget(Char);
 				PC->SetControlRotation(FRotator(-22.0f, SpawnTf.GetRotation().Rotator().Yaw, 0.0f));
-				PC->SetInputMode(FInputModeGameOnly());
+				if (PC->PlayerCameraManager != nullptr)
+				{
+					PC->PlayerCameraManager->ViewPitchMin = -72.0f;
+					PC->PlayerCameraManager->ViewPitchMax = 12.0f;
+				}
 				PC->bShowMouseCursor = false;
+				if (IsGameModeViewportActive(GetWorld()))
+				{
+					PC->SetInputMode(FInputModeGameOnly());
+					Char->SetPendingGameInputMode(false);
+				}
+				else
+				{
+					Char->SetPendingGameInputMode(true);
+				}
 			}
 		}
 	}
@@ -270,29 +348,8 @@ void AIceBrawlerGameMode::HandleCombatEvent(int32 AttackerId, int32 VictimId, ui
 	AAnimalBrawlerCharacter* Attacker = (AttackerPtr != nullptr) ? *AttackerPtr : nullptr;
 	AAnimalBrawlerCharacter* Victim = (VictimPtr != nullptr) ? *VictimPtr : nullptr;
 
-	if (EventKind == 7) // Safety rope broken by high-speed runner/dodger
+	if (EventKind == 7 || EventKind == 8)
 	{
-		if (ArenaActor != nullptr)
-		{
-			ArenaActor->BreakRopeSpan(VictimId);
-		}
-		if (Attacker != nullptr)
-		{
-			Attacker->TriggerImpactFeedback(0.55f);
-		}
-		return;
-	}
-
-	if (EventKind == 8) // Solid glacier / torch bounce impact
-	{
-		if (Attacker != nullptr)
-		{
-			if (ArenaActor != nullptr)
-			{
-				ArenaActor->SpawnImpactBurst(Attacker->GetActorLocation(), true);
-			}
-			Attacker->TriggerImpactFeedback(0.95f);
-		}
 		return;
 	}
 
@@ -330,6 +387,25 @@ void AIceBrawlerGameMode::HandleCombatEvent(int32 AttackerId, int32 VictimId, ui
 	}
 }
 
+void AIceBrawlerGameMode::SwitchToEliminatedSpectatorCamera()
+{
+	UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr;
+	if (Net == nullptr || Net->GetCurrentPhase() != EGameMatchPhase::Playing || Net->GetActivePlayerCount() < 1)
+	{
+		return;
+	}
+	if (MenuCameraActor != nullptr)
+	{
+		const FVector SpecLoc(-2150.0f, -1250.0f, 1150.0f);
+		const FRotator SpecRot = (FVector(0.0f, 0.0f, 80.0f) - SpecLoc).Rotation();
+		MenuCameraActor->SetActorLocationAndRotation(SpecLoc, SpecRot);
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+		{
+			PC->SetViewTargetWithBlend(MenuCameraActor, 0.55f);
+		}
+	}
+}
+
 void AIceBrawlerGameMode::HandlePlayerEliminated(int32 PlayerId)
 {
 	if (GameConfig != nullptr && GameConfig->EliminationSound != nullptr)
@@ -339,5 +415,16 @@ void AIceBrawlerGameMode::HandlePlayerEliminated(int32 PlayerId)
 		{
 			UGameplayStatics::PlaySoundAtLocation(this, GameConfig->EliminationSound, (*CharPtr)->GetActorLocation());
 		}
+	}
+
+	UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr;
+	if (Net != nullptr && PlayerId == Net->GetLocalPlayerId() && !Net->IsSoloPractice() && Net->GetActivePlayerCount() >= 1 && GetWorld() != nullptr)
+	{
+		GetWorld()->GetTimerManager().SetTimer(
+			SpectatorSwitchTimer,
+			this,
+			&AIceBrawlerGameMode::SwitchToEliminatedSpectatorCamera,
+			1.10f,
+			false);
 	}
 }

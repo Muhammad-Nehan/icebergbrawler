@@ -25,13 +25,17 @@ def import_ui_texture(filename: str, asset_name: str, srgb: bool = True):
     asset_path = f"{UE_UI_TEX_PATH}/{asset_name}"
     tex = unreal.EditorAssetLibrary.load_asset(asset_path)
     if tex is not None:
-        tex.set_editor_property("srgb", srgb)
-        tex.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_UI)
-        tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
         tex.set_editor_property(
             "compression_settings",
             unreal.TextureCompressionSettings.TC_DEFAULT if srgb else unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP,
         )
+        tex.set_editor_property("srgb", srgb)
+        tex.set_editor_property("lod_group", unreal.TextureGroup.TEXTUREGROUP_UI)
+        tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+        try:
+            tex.post_edit_change()
+        except Exception:
+            pass
         unreal.EditorAssetLibrary.save_loaded_asset(tex, only_if_is_dirty=False)
         unreal.log(f"Imported crisp UI texture: {asset_path}")
     return tex

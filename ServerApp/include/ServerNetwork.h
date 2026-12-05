@@ -43,6 +43,7 @@ namespace IceBrawlerServer
 		uint16_t GetTcpPort() const { return BoundTcpPort; }
 		uint16_t GetUdpPort() const { return BoundUdpPort; }
 		bool IsRunning() const { return Running; }
+		void SetAllowLanDiscovery(bool bAllow) { bAllowLanDiscovery = bAllow; }
 
 	private:
 		void AcceptNewTcpClients(double CurrentTimeSec);
@@ -55,6 +56,7 @@ namespace IceBrawlerServer
 		SOCKET UdpSocket = INVALID_SOCKET;
 		bool Running = false;
 		bool WsaInitialized = false;
+		bool bAllowLanDiscovery = true;
 		uint16_t BoundTcpPort = 0;
 		uint16_t BoundUdpPort = 0;
 		uint32_t NextPlayerId = 1;
