@@ -35,7 +35,6 @@
 | Kick | `Right Mouse Button` |
 | Defend / Guard | `Q` |
 | Dodge | `E` |
-| Skip Elimination Camera | `Enter` |
 
 ---
 
