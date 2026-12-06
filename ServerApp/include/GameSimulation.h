@@ -2,8 +2,8 @@
 
 #include "ServerConfig.h"
 #include "ServerNetwork.h"
-#include "../../Shared/DSA/CustomPriorityQueue.h"
-#include "../../Shared/DSA/CustomDynamicArray.h"
+#include "../../Source/DSA/DataStructures/PriorityQueue/CustomPriorityQueue.h"
+#include "../../Source/DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
 
 namespace IceBrawlerServer
 {
@@ -28,9 +28,20 @@ namespace IceBrawlerServer
 	class FGameSimulation
 	{
 	public:
-		explicit FGameSimulation(FServerNetwork& InNetwork);
+		explicit FGameSimulation(FServerNetwork& InNetwork, uint32_t InMatchId = 1);
 
 		void Tick(float DeltaSec, double CurrentTimeSec);
+		void TickMatch(float DeltaSec, double CurrentTimeSec);
+		void HandleTcpEvent(const FIncomingNetEvent& Ev, double CurrentTimeSec);
+		void HandleUdpEvent(const FIncomingNetEvent& Ev, double CurrentTimeSec);
+		void OnPlayerDisconnected();
+
+		uint32_t GetMatchId() const { return MatchId; }
+		int GetPlayerCount() const { return Network.GetPlayerCountInMatch(MatchId); }
+		int GetValidatedPlayerCount() const { return Network.GetValidatedPlayerCountInMatch(MatchId); }
+		bool IsAcceptingNewPlayers() const;
+		bool IsEmpty() const { return GetPlayerCount() == 0; }
+		bool IsSoloPracticeMode() const { return bSoloPracticeMode; }
 
 		IceBrawlerNet::EMatchPhase GetMatchPhase() const { return MatchPhase; }
 		uint8_t GetCurrentRound() const { return CurrentRound; }
@@ -39,8 +50,6 @@ namespace IceBrawlerServer
 
 	private:
 		void ProcessNetworkEvents(double CurrentTimeSec);
-		void HandleTcpEvent(const FIncomingNetEvent& Ev, double CurrentTimeSec);
-		void HandleUdpEvent(const FIncomingNetEvent& Ev, double CurrentTimeSec);
 
 		void UpdateMatchmaking(float DeltaSec, double CurrentTimeSec);
 		void UpdateLobby(float DeltaSec, double CurrentTimeSec);
@@ -66,6 +75,7 @@ namespace IceBrawlerServer
 		bool ValidateAndAssignPlayerName(FServerPlayer* Player, const char* RequestedName, char* OutError, size_t OutErrorCap);
 
 		FServerNetwork& Network;
+		uint32_t MatchId = 1;
 		FServerPhysicsConfig Config{};
 		IceBrawlerDSA::TCustomPriorityQueue<FScheduledEvent> ScheduledEvents;
 

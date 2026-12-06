@@ -55,7 +55,7 @@ namespace IceBrawlerServer
 			Wc.lpszClassName,
 			"Iceberg Brawler - Authoritative Dedicated Server Dashboard",
 			WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
-			CW_USEDEFAULT, CW_USEDEFAULT, 820, 540,
+			CW_USEDEFAULT, CW_USEDEFAULT, 920, 720,
 			nullptr, nullptr, Instance, nullptr);
 
 		if (WindowHandle == nullptr)
@@ -88,7 +88,7 @@ namespace IceBrawlerServer
 		return true;
 	}
 
-	void FServerDashboard::UpdateAndRender(const FServerNetwork& Net, const FGameSimulation& Sim)
+	void FServerDashboard::UpdateAndRender(const FServerNetwork& Net, const FMatchManager& Manager)
 	{
 		if (WindowHandle == nullptr)
 		{
@@ -111,30 +111,54 @@ namespace IceBrawlerServer
 		SetBkMode(MemDc, TRANSPARENT);
 		SelectObject(MemDc, TitleFont);
 		SetTextColor(MemDc, RGB(145, 220, 255));
-		TextOutA(MemDc, 20, 16, "ICEBERG BRAWLER - DEDICATED SERVER DASHBOARD", 44);
+		TextOutA(MemDc, 20, 16, "ICEBERG BRAWLER - MULTI-MATCH DEDICATED SERVER", 48);
 
 		SelectObject(MemDc, MonoFont);
 		SetTextColor(MemDc, RGB(230, 244, 255));
 
 		char Line[256];
-		int Y = 58;
+		int Y = 54;
 		std::snprintf(Line, sizeof(Line),
-			"Status: %s   |   LAN IP: %s   |   TCP Port: %u   |   UDP Port: %u",
+			"Status: %s  |  LAN IP: %s  |  TCP: %u  |  UDP: %u  |  Matches: %d / %d  |  Players: %d / %d",
 			Net.IsRunning() ? "ONLINE" : "OFFLINE",
 			Net.GetLocalIpString(),
 			Net.GetTcpPort(),
-			Net.GetUdpPort());
+			Net.GetUdpPort(),
+			Manager.GetActiveMatchCount(),
+			IceBrawlerNet::MAX_CONCURRENT_MATCHES,
+			Manager.GetTotalPlayerCount(),
+			IceBrawlerNet::MAX_SERVER_PLAYERS);
 		TextOutA(MemDc, 20, Y, Line, static_cast<int>(std::strlen(Line)));
-		Y += 26;
+		Y += 24;
 
-		std::snprintf(Line, sizeof(Line),
-			"Match Phase: %-22s | Round: %u / %d | Time Left: %.1fs",
-			PhaseToName(Sim.GetMatchPhase()),
-			Sim.GetCurrentRound(),
-			IceBrawlerNet::TOTAL_ROUNDS,
-			Sim.GetPhaseRemainingSec());
-		TextOutA(MemDc, 20, Y, Line, static_cast<int>(std::strlen(Line)));
-		Y += 32;
+		FMatchSlotSummary Summaries[IceBrawlerNet::MAX_CONCURRENT_MATCHES]{};
+		Manager.GetSlotSummaries(Summaries);
+		for (int i = 0; i < IceBrawlerNet::MAX_CONCURRENT_MATCHES; ++i)
+		{
+			const FMatchSlotSummary& S = Summaries[i];
+			if (S.IsActive)
+			{
+				SetTextColor(MemDc, RGB(170, 235, 255));
+				std::snprintf(Line, sizeof(Line),
+					"  Slot %d [Match #%-2u] : %-18s | Round: %u/%d | Players: %d/%d | Time: %.1fs",
+					i + 1,
+					S.MatchId,
+					PhaseToName(S.Phase),
+					S.CurrentRound,
+					IceBrawlerNet::TOTAL_ROUNDS,
+					S.PlayerCount,
+					IceBrawlerNet::MAX_PLAYERS,
+					S.RemainingSec);
+			}
+			else
+			{
+				SetTextColor(MemDc, RGB(105, 130, 155));
+				std::snprintf(Line, sizeof(Line), "  Slot %d [Empty]     : AVAILABLE", i + 1);
+			}
+			TextOutA(MemDc, 20, Y, Line, static_cast<int>(std::strlen(Line)));
+			Y += 20;
+		}
+		Y += 10;
 
 		const auto& Stats = Net.GetStats();
 		float SumLat = 0.0f;
@@ -160,27 +184,28 @@ namespace IceBrawlerServer
 			static_cast<unsigned long long>(Stats.OutOfOrderPackets),
 			AvgPing);
 		TextOutA(MemDc, 20, Y, Line, static_cast<int>(std::strlen(Line)));
-		Y += 36;
+		Y += 28;
 
 		SetTextColor(MemDc, RGB(255, 255, 255));
-		const char* Header = "ID  | Name             | Status    | Animal        | HP  | Score | Ping(ms)";
+		const char* Header = "ID  | Match | Name             | Status    | Animal        | HP  | Score | Ping(ms)";
 		TextOutA(MemDc, 20, Y, Header, static_cast<int>(std::strlen(Header)));
-		Y += 20;
-		const char* Sep = "----+------------------+-----------+---------------+-----+-------+---------";
+		Y += 18;
+		const char* Sep = "----+-------+------------------+-----------+---------------+-----+-------+---------";
 		TextOutA(MemDc, 20, Y, Sep, static_cast<int>(std::strlen(Sep)));
-		Y += 22;
+		Y += 20;
 
 		Net.GetPlayerList().ForEach([&](FServerPlayer* P)
 		{
-			if (P == nullptr)
+			if (P == nullptr || Y + 22 > Rect.bottom)
 			{
 				return;
 			}
 			const char* StatusStr = P->IsEliminated ? "ELIM" : (P->IsConnected ? "ACTIVE" : "DISC");
 			SetTextColor(MemDc, P->IsEliminated ? RGB(255, 130, 130) : RGB(195, 255, 210));
 			std::snprintf(Line, sizeof(Line),
-				"%-3u | %-16s | %-9s | %-13s | %-3u | %-5d | %.1f",
+				"%-3u | #%-4u | %-16s | %-9s | %-13s | %-3u | %-5d | %.1f",
 				P->PlayerId,
+				P->MatchId,
 				P->PlayerName,
 				StatusStr,
 				AnimalToName(P->Animal),
@@ -188,7 +213,7 @@ namespace IceBrawlerServer
 				P->TotalScore,
 				P->AverageLatencyMs);
 			TextOutA(MemDc, 20, Y, Line, static_cast<int>(std::strlen(Line)));
-			Y += 22;
+			Y += 20;
 		});
 
 		BitBlt(Hdc, 0, 0, Rect.right, Rect.bottom, MemDc, 0, 0, SRCCOPY);

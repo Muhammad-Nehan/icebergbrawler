@@ -25,12 +25,17 @@ public class Dsa_sample_ag : ModuleRules
 		PublicIncludePaths.AddRange(new string[]
 		{
 			ModuleDirectory,
-			Path.Combine(ModuleDirectory, "../../Shared")
+			Path.Combine(ModuleDirectory, "..")
 		});
 
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PublicSystemLibraries.Add("ws2_32.lib");
+		}
+
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.Add("UnrealEd");
 		}
 	}
 }

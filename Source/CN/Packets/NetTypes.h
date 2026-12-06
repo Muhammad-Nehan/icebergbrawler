@@ -4,10 +4,13 @@
 
 namespace IceBrawlerNet
 {
+	/** Wire protocol magic identifier ("IBW1") used to frame and validate every TCP/UDP datagram. */
 	constexpr uint32_t PACKET_MAGIC = 0x49425731; // "IBW1"
 	constexpr uint16_t DEFAULT_TCP_PORT = 7777;
 	constexpr uint16_t DEFAULT_UDP_PORT = 7778;
 	constexpr int MAX_PLAYERS = 5;
+	constexpr int MAX_CONCURRENT_MATCHES = 5;
+	constexpr int MAX_SERVER_PLAYERS = MAX_PLAYERS * MAX_CONCURRENT_MATCHES;
 	constexpr int MIN_PLAYERS_TO_START = 3;
 	constexpr int TOTAL_ROUNDS = 3;
 	constexpr float MATCHMAKING_DURATION_SEC = 60.0f;
@@ -71,7 +74,7 @@ namespace IceBrawlerNet
 
 	enum class EMessageType : uint16_t
 	{
-		// Reliable TCP messages
+		// Reliable TCP control-plane messages (matchmaking, character locks, combat events, round results)
 		TcpConnectReq = 1,
 		TcpConnectAck = 2,
 		TcpDisconnect = 3,
@@ -90,7 +93,7 @@ namespace IceBrawlerNet
 		TcpStartSoloPractice = 16,
 		TcpConnectReject = 17,
 
-		// Real-time UDP messages
+		// Real-time UDP state-plane messages (60 Hz client input & authoritative world snapshots + LAN discovery)
 		UdpClientInput = 101,
 		UdpWorldSnapshot = 102,
 		UdpLanDiscoverReq = 103,
@@ -98,6 +101,7 @@ namespace IceBrawlerNet
 	};
 
 #pragma pack(push, 1)
+	/** Fixed 20-byte packet header prepended to all TCP and UDP messages for framing and validation. */
 	struct FPacketHeader
 	{
 		uint32_t Magic = PACKET_MAGIC;
@@ -136,9 +140,11 @@ namespace IceBrawlerNet
 		int32_t TotalScore = 0;
 	};
 
+	/** Authoritative 60 Hz per-match snapshot payload scoped by MatchId; Players[] is sorted by PlayerId. */
 	struct FWorldSnapshotPayload
 	{
 		uint32_t ServerTick = 0;
+		uint32_t MatchId = 0;
 		uint8_t MatchPhase = 0;
 		uint8_t CurrentRound = 1;
 		uint8_t PlayerCount = 0;
@@ -159,6 +165,7 @@ namespace IceBrawlerNet
 
 	struct FLobbyStatePayload
 	{
+		uint32_t MatchId = 0;
 		uint8_t MatchPhase = 0;
 		uint8_t PlayerCount = 0;
 		uint8_t LockedCharactersMask = 0;

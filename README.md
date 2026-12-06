@@ -1,6 +1,6 @@
 # Icebound — Iceberg Brawler (UE 5.3 + Custom C++ Net/DSA)
 
-**Icebound (Iceberg Brawler)** is a 3D LAN multiplayer physics-based arena brawler built with **Unreal Engine 5.3.2 (C++)**, custom **non-STL Data Structures & Algorithms (`Shared/DSA/`)**, custom **Winsock2 TCP/UDP networking (`Shared/Net/`, `ServerApp/`)**, and rigged **Blender** character models (`Saved/BlenderExports/`).
+**Icebound (Iceberg Brawler)** is a 3D LAN multiplayer physics-based arena brawler built with **Unreal Engine 5.3.2 (C++)**, custom **non-STL Data Structures & Algorithms (`Source/DSA/`)**, custom **Winsock2 TCP/UDP networking (`Source/CN/`, `ServerApp/`)**, and rigged **Blender** character models (`Saved/BlenderExports/`).
 
 ---
 
@@ -45,9 +45,11 @@
 ---
 
 ## Repository Structure
-- `Source/Dsa_sample_ag/` — UE 5.3 C++ game module (arena, character, custom Winsock networking, Slate HUD, game mode)
-- `Shared/` — Custom non-STL DSA implementations (`CustomDynamicArray`, `CustomHashMap`, `CustomQueue`, `CustomCircularQueue`, `CustomDoublyLinkedList`, `CustomPriorityQueue`, `CustomSort`), shared network packet serialization, and unit/integration tests
-- `ServerApp/` — Standalone Windows dedicated server + Win32 dashboard (`IcebergServer.exe`)
+- `Source/DSA/` — Custom non-STL C++17 data structures and algorithms (`TCustomDynamicArray`, `TCustomHashMap`, `TCustomSinglyLinkedList`, `TCustomDoublyLinkedList`, `TCustomQueue`, `TCustomCircularQueue`, `TCustomPriorityQueue`, `FCustomSort`, `FCustomSearch`) with complexity docs (`Source/DSA/README.md`)
+- `Source/CN/` — Custom WinSock2 networking modules (TCP stream framing & sockets, UDP sequence tracking & LAN discovery, packet serialization, Match ID router, protocol contract, and latency/packet monitoring — `Source/CN/README.md`)
+- `Source/Dsa_sample_ag/` — UE 5.3 C++ game module (arena, character, `UCustomNetSubsystem`, Slate UI, game mode)
+- `Shared/Tests/` — Standalone DSA unit tests (`TestDSA.cpp`), CN unit tests (`TestNet.cpp`), and multi-match integration tests (`TestServerIntegration.cpp`)
+- `ServerApp/` — Standalone Windows multi-match dedicated server + Win32 dashboard (`IcebergServer.exe`, up to 5 concurrent isolated matches)
 - `Content/` — Unreal Engine 5.3 maps, materials, skeletal meshes, textures, and animations
 - `Config/` — Engine and input configuration (`DefaultEngine.ini`, `DefaultInput.ini`)
 - `Saved/BlenderExports/` — Editable `.blend`, `.glb`, `.fbx`, and PNG texture assets

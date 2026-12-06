@@ -8,8 +8,13 @@
 namespace IceBrawlerDSA
 {
 	/**
-	 * Custom dynamic array (no STL containers).
-	 * Supports amortized O(1) PushBack, O(1) random access, O(n) InsertAt/RemoveAt/Find.
+	 * Custom dynamic array (resizable contiguous buffer, zero STL dependency).
+	 *
+	 * Complexity:
+	 * - PushBack: Amortized O(1), Worst O(n) on capacity doubling (exponential growth factor 2x).
+	 * - PopBack / operator[]: O(1).
+	 * - InsertAt / RemoveAt / RemovePrefix / Find: O(n).
+	 * - Space: O(n).
 	 */
 	template <typename T>
 	class TCustomDynamicArray
@@ -155,6 +160,30 @@ namespace IceBrawlerDSA
 			}
 			--Count;
 			return true;
+		}
+
+		/** Single-pass O(n) prefix removal used by TCP stream framing to shift unread tail bytes once. */
+		void RemovePrefix(size_t RemoveCount) noexcept
+		{
+			if (RemoveCount == 0)
+			{
+				return;
+			}
+			if (RemoveCount >= Count)
+			{
+				Clear();
+				return;
+			}
+			const size_t Remaining = Count - RemoveCount;
+			for (size_t i = 0; i < Remaining; ++i)
+			{
+				Data[i] = static_cast<T&&>(Data[RemoveCount + i]);
+			}
+			for (size_t i = Remaining; i < Count; ++i)
+			{
+				Data[i].~T();
+			}
+			Count = Remaining;
 		}
 
 		int64_t Find(const T& Target) const

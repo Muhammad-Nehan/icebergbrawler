@@ -4,11 +4,13 @@
 #include "HAL/PlatformProcess.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Tickable.h"
-#include "Net/NetTypes.h"
-#include "DSA/CustomQueue.h"
-#include "DSA/CustomCircularQueue.h"
-#include "DSA/CustomHashMap.h"
-#include "DSA/CustomDynamicArray.h"
+#include "CN/Packets/NetTypes.h"
+#include "CN/TCP/TcpStreamFramer.h"
+#include "CN/UDP/UdpSequenceTracker.h"
+#include "CN/Monitoring/NetworkMonitor.h"
+#include "DSA/DataStructures/CircularQueue/CustomCircularQueue.h"
+#include "DSA/DataStructures/HashTable/CustomHashMap.h"
+#include "DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
 #include "CustomNetSubsystem.generated.h"
 
 UENUM(BlueprintType)
@@ -142,6 +144,9 @@ public:
 	int32 GetLocalPlayerId() const { return static_cast<int32>(LocalPlayerId); }
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
+	int32 GetCurrentMatchId() const { return static_cast<int32>(CurrentMatchId); }
+
+	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
 	EGameMatchPhase GetCurrentPhase() const { return CurrentPhase; }
 
 	UFUNCTION(BlueprintCallable, Category = "IceBrawler|Network")
@@ -158,7 +163,7 @@ public:
 
 	void SendGameplayInput(float MoveForward, float MoveRight, float ControlYawDeg, uint8 ButtonsMask);
 	bool GetInterpolatedSnapshot(uint32 PlayerId, IceBrawlerNet::FPlayerSnapshot& OutState) const;
-	const IceBrawlerNet::FNetworkStats& GetNetStats() const { return NetStats; }
+	const IceBrawlerNet::FNetworkStats& GetNetStats() const { return NetMonitor.GetStats(); }
 
 	UPROPERTY(BlueprintAssignable, Category = "IceBrawler|Network")
 	FOnConnectionStatusChanged OnConnectionStatusChanged;
@@ -195,6 +200,7 @@ private:
 	uint8 LockedCharactersMask = 0;
 	FString LastErrorMessage;
 	uint32 LocalPlayerId = 0;
+	uint32 CurrentMatchId = 0;
 	uint32 OutTcpSeq = 1;
 	uint32 OutUdpSeq = 1;
 	uint32 LastSnapshotServerTick = 0;
@@ -210,10 +216,15 @@ private:
 	FProcHandle SoloServerProc;
 
 	TArray<FClientPlayerView> CachedPlayers;
-	IceBrawlerNet::FNetworkStats NetStats{};
+	IceBrawlerDSA::TCustomHashMap<uint32, int32> PlayerIdToCacheIndex;
+	IceBrawlerNet::FNetworkMonitor NetMonitor;
+	IceBrawlerNet::FTcpStreamFramer TcpFramer;
+	IceBrawlerNet::FUdpSequenceTracker UdpSnapshotTracker;
 	IceBrawlerNet::FWorldSnapshotPayload LatestWorldSnapshot{};
 	IceBrawlerDSA::TCustomCircularQueue<FTimestampedSnapshot, 16> SnapshotHistory;
-	IceBrawlerDSA::TCustomDynamicArray<uint8> TcpRecvBuffer;
+	IceBrawlerDSA::TCustomDynamicArray<uint8> ReusableTcpPayloadBuf;
+	IceBrawlerDSA::TCustomDynamicArray<uint8> ReusableTcpSendBuf;
+	IceBrawlerDSA::TCustomDynamicArray<uint8> ReusableUdpSendBuf;
 
 	void PollTcp();
 	void PollUdp();

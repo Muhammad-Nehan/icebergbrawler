@@ -5,9 +5,12 @@
 namespace IceBrawlerDSA
 {
 	/**
-	 * Custom fixed-capacity Circular Queue (Ring Buffer).
-	 * O(1) Enqueue, O(1) OverwriteEnqueue, O(1) Dequeue, O(1) indexed lookback.
-	 * Used for UDP snapshot history, network latency ring buffers, and recurring events.
+	 * Custom fixed-capacity Circular Queue (Ring Buffer, zero heap allocation).
+	 * Used for UDP snapshot history, network latency RTT windows, and jitter buffering.
+	 *
+	 * Complexity:
+	 * - Enqueue / OverwriteEnqueue / Dequeue / Peek / At: O(1).
+	 * - Space: O(MaxCapacity) fixed inline buffer.
 	 */
 	template <typename T, size_t MaxCapacity>
 	class TCustomCircularQueue

@@ -1,11 +1,15 @@
 #pragma once
 
-#include "../../Shared/Net/NetTypes.h"
-#include "../../Shared/DSA/CustomCircularQueue.h"
-#include "../../Shared/DSA/CustomDynamicArray.h"
+#include "../../Source/CN/Packets/NetTypes.h"
+#include "../../Source/CN/TCP/TcpStreamFramer.h"
+#include "../../Source/CN/UDP/UdpSequenceTracker.h"
+#include "../../Source/CN/Monitoring/NetworkMonitor.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
 #include <winsock2.h>
 #include <cstdint>
@@ -16,6 +20,7 @@ namespace IceBrawlerServer
 	struct FServerPlayer
 	{
 		uint32_t PlayerId = 0;
+		uint32_t MatchId = 0;
 		uint8_t SpawnIndex = 0;
 		char PlayerName[24]{};
 
@@ -25,11 +30,12 @@ namespace IceBrawlerServer
 		bool HasUdpAddr = false;
 		bool IsConnected = true;
 		bool NameValidated = false;
-		uint32_t LastUdpInputSeq = 0;
+		IceBrawlerNet::FUdpSequenceTracker UdpInputTracker;
 		uint32_t LastTcpSeq = 0;
+		double ConnectedTimeSec = 0.0;
 		double LastHeartbeatTime = 0.0;
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> TcpRecvBuffer;
-		IceBrawlerDSA::TCustomCircularQueue<float, 16> LatencySamplesMs;
+		IceBrawlerNet::FTcpStreamFramer TcpFramer;
+		IceBrawlerNet::FLatencyTracker LatencyTracker;
 		float AverageLatencyMs = 0.0f;
 
 		// Lobby & Character
@@ -85,18 +91,7 @@ namespace IceBrawlerServer
 
 		void RecordLatencySample(float SampleMs)
 		{
-			LatencySamplesMs.OverwriteEnqueue(SampleMs);
-			float Sum = 0.0f;
-			const size_t Count = LatencySamplesMs.Size();
-			for (size_t i = 0; i < Count; ++i)
-			{
-				const float* Val = LatencySamplesMs.At(i);
-				if (Val != nullptr)
-				{
-					Sum += *Val;
-				}
-			}
-			AverageLatencyMs = (Count > 0) ? (Sum / static_cast<float>(Count)) : 0.0f;
+			AverageLatencyMs = LatencyTracker.RecordSample(SampleMs);
 		}
 	};
 }

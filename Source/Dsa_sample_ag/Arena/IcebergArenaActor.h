@@ -78,9 +78,27 @@ private:
 		float BaseOpacity = 0.55f;
 		float RingExpandRate = 2.8f;
 		float GravityZ = 1150.0f;
+		int32 PoolIndex = INDEX_NONE;
 		bool bIsFoamRing = false;
 		bool bIsSnowMist = false;
 	};
+
+	struct FPooledMist
+	{
+		TObjectPtr<UStaticMeshComponent> Mesh = nullptr;
+		TObjectPtr<UMaterialInstanceDynamic> DynMat = nullptr;
+		bool bInUse = false;
+	};
+
+	struct FPooledSolidVfx
+	{
+		TObjectPtr<UStaticMeshComponent> Mesh = nullptr;
+		bool bInUse = false;
+	};
+
+	UStaticMeshComponent* AcquireMistComponent(int32& OutPoolIndex, UMaterialInstanceDynamic*& OutDynMat);
+	UStaticMeshComponent* AcquireSolidVfxComponent(UStaticMesh* MeshAsset, UMaterialInterface* Mat, int32& OutPoolIndex);
+	void ReleaseSplashParticle(FSplashParticle& Particle);
 
 	void BuildOuterIceFloes();
 	void SpawnBergPlacement(UStaticMesh* MeshAsset, float AngleRad, float Dist, float YawDeg, float ScaleXY, float ScaleZ, float MassFactor, bool bCastShadow, bool bIsFallback);
@@ -153,5 +171,9 @@ private:
 
 	TArray<FFloatingIceBerg> FloatingIceFloes;
 	TArray<FSplashParticle> ActiveSplashes;
+	TArray<FPooledMist> MistPool;
+	TArray<FPooledSolidVfx> SolidVfxPool;
 	float ElapsedAnimSec = 0.0f;
+	float TorchAnimAccum = 0.0f;
+	float BergAnimAccum = 0.0f;
 };

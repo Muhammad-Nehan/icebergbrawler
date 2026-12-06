@@ -5,9 +5,13 @@
 namespace IceBrawlerDSA
 {
 	/**
-	 * Custom Doubly Linked List (no STL containers).
-	 * Supports O(1) PushFront/PushBack/Unlink, O(n) Search/Traversal.
-	 * Used for active player session management and ordered traversal.
+	 * Custom Doubly Linked List with Head and Tail pointers (zero STL dependency).
+	 * Used for active server player session traversal and O(1) arbitrary node unlinking.
+	 *
+	 * Complexity:
+	 * - PushBack / PushFront / RemoveNode: O(1).
+	 * - FindIf / RemoveIf / ForEach / Clear: O(n).
+	 * - Space: O(n) with Prev + Next pointers per node.
 	 */
 	template <typename T>
 	class TCustomDoublyLinkedList
@@ -145,18 +149,6 @@ namespace IceBrawlerDSA
 				const FNode* Next = Curr->Next;
 				Callback(Curr->Data);
 				Curr = Next;
-			}
-		}
-
-		template <typename Func>
-		void ReverseForEach(Func&& Callback)
-		{
-			FNode* Curr = Tail;
-			while (Curr != nullptr)
-			{
-				FNode* Prev = Curr->Prev;
-				Callback(Curr->Data);
-				Curr = Prev;
 			}
 		}
 

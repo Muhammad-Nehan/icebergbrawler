@@ -1,10 +1,12 @@
-#include "../DSA/CustomDynamicArray.h"
-#include "../DSA/CustomHashMap.h"
-#include "../DSA/CustomQueue.h"
-#include "../DSA/CustomCircularQueue.h"
-#include "../DSA/CustomDoublyLinkedList.h"
-#include "../DSA/CustomPriorityQueue.h"
-#include "../DSA/CustomSort.h"
+#include "../../Source/DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
+#include "../../Source/DSA/DataStructures/HashTable/CustomHashMap.h"
+#include "../../Source/DSA/DataStructures/Queue/CustomQueue.h"
+#include "../../Source/DSA/DataStructures/CircularQueue/CustomCircularQueue.h"
+#include "../../Source/DSA/DataStructures/LinkedList/CustomSinglyLinkedList.h"
+#include "../../Source/DSA/DataStructures/LinkedList/CustomDoublyLinkedList.h"
+#include "../../Source/DSA/DataStructures/PriorityQueue/CustomPriorityQueue.h"
+#include "../../Source/DSA/Algorithms/Sorting/CustomSort.h"
+#include "../../Source/DSA/Algorithms/Searching/CustomSearch.h"
 
 #include <cassert>
 #include <cstdio>
@@ -31,9 +33,13 @@ static void TestDynamicArray()
 	assert(Arr.RemoveAt(2));
 	assert(Arr[2] == 20);
 
+	Arr.RemovePrefix(3); // Removes indices 0,1,2 (0,10,20)
+	assert(Arr[0] == 30);
+	assert(Arr.Size() == 17);
+
 	assert(Arr.PopBack());
-	assert(Arr.Size() == 19);
-	Arr.Clear();
+	assert(Arr.Size() == 16);
+	Arr.RemovePrefix(999);
 	assert(Arr.IsEmpty());
 }
 
@@ -169,14 +175,86 @@ static void TestMergeSortLeaderboard()
 	assert(Entries[4].PlayerId == 4); // 140
 }
 
+static void TestSinglyLinkedList()
+{
+	TCustomSinglyLinkedList<int> List;
+	assert(List.IsEmpty());
+	List.PushBack(20);
+	List.PushBack(30);
+	List.PushFront(10);
+	assert(List.Size() == 3);
+	assert(*List.Front() == 10);
+
+	int Popped = 0;
+	assert(List.PopFront(Popped) && Popped == 10);
+	assert(List.Size() == 2);
+	List.PushBack(40);
+	assert(List.RemoveIf([](const int& V) { return V == 30; }));
+	assert(List.Size() == 2);
+	assert(List.PopFront(Popped) && Popped == 20);
+	assert(List.PopFront(Popped) && Popped == 40);
+	assert(!List.PopFront(Popped));
+}
+
+static void TestQuickSortAndBinarySearch()
+{
+	TCustomDynamicArray<int> EmptyArr;
+	FCustomSort::QuickSort(EmptyArr, [](int A, int B) { return A < B; });
+	assert(FCustomSearch::BinarySearch(EmptyArr.RawData(), EmptyArr.Size(), 5) == -1);
+
+	int Single = 42;
+	FCustomSort::QuickSort(&Single, 1, [](int A, int B) { return A < B; });
+	assert(FCustomSearch::BinarySearch(&Single, 1, 42) == 0);
+	assert(FCustomSearch::BinarySearch(&Single, 1, 99) == -1);
+
+	int Pair[2] = { 9, 3 };
+	FCustomSort::QuickSort(Pair, 2, [](int A, int B) { return A < B; });
+	assert(Pair[0] == 3 && Pair[1] == 9);
+
+	int Trio[3] = { 30, 10, 20 };
+	FCustomSort::QuickSort(Trio, 3, [](int A, int B) { return A < B; });
+	assert(Trio[0] == 10 && Trio[1] == 20 && Trio[2] == 30);
+
+	int Five[5] = { 5, 2, 4, 1, 3 };
+	FCustomSort::QuickSort(Five, 5, [](int A, int B) { return A < B; });
+	for (int i = 0; i < 5; ++i) assert(Five[i] == i + 1);
+
+	// Reverse-sorted + duplicates
+	int Arr[16] = { 90, 40, 70, 10, 40, 20, 80, 50, 30, 60, 10, 90, 5, 15, 25, 35 };
+	FCustomSort::QuickSort(Arr, 16, [](int A, int B) { return A < B; });
+	for (int i = 1; i < 16; ++i)
+	{
+		assert(Arr[i - 1] <= Arr[i]);
+	}
+
+	assert(FCustomSearch::BinarySearch(Arr, 16, 5) == 0);
+	assert(FCustomSearch::BinarySearch(Arr, 16, 90) >= 14);
+	assert(FCustomSearch::BinarySearch(Arr, 16, 50) != -1);
+	assert(FCustomSearch::BinarySearch(Arr, 16, 55) == -1);
+
+	// LowerBoundIndexed over monotonically increasing circular queue
+	TCustomCircularQueue<double, 8> Timestamps;
+	Timestamps.OverwriteEnqueue(1.0);
+	Timestamps.OverwriteEnqueue(2.5);
+	Timestamps.OverwriteEnqueue(4.0);
+	Timestamps.OverwriteEnqueue(7.5);
+	const size_t LB = FCustomSearch::LowerBoundIndexed(
+		Timestamps.Size(),
+		[&](size_t Idx) { return *Timestamps.At(Idx); },
+		3.0);
+	assert(LB == 2); // 4.0 >= 3.0 while 2.5 < 3.0
+}
+
 int main()
 {
 	TestDynamicArray();
 	TestHashMap();
 	TestQueueAndCircularQueue();
+	TestSinglyLinkedList();
 	TestDoublyLinkedList();
 	TestPriorityQueue();
 	TestMergeSortLeaderboard();
+	TestQuickSortAndBinarySearch();
 	std::printf("All Custom DSA unit tests PASSED!\n");
 	return 0;
 }

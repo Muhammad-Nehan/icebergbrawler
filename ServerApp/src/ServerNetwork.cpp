@@ -1,5 +1,7 @@
 #include "../include/ServerNetwork.h"
-#include <ws2tcpip.h>
+#include "../../Source/CN/TCP/TcpSocketUtils.h"
+#include "../../Source/CN/UDP/UdpSocketUtils.h"
+#include "../../Source/DSA/DataStructures/LinkedList/CustomSinglyLinkedList.h"
 #include <cstdio>
 #include <cstring>
 
@@ -26,51 +28,17 @@ namespace IceBrawlerServer
 		}
 		WsaInitialized = true;
 
-		// TCP Listen Socket
-		TcpListenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		// TCP Listen Socket (non-blocking, SO_REUSEADDR)
+		TcpListenSocket = IceBrawlerNet::TcpUtils::CreateListenSocket(TcpPort);
 		if (TcpListenSocket == INVALID_SOCKET)
 		{
 			Stop();
 			return false;
 		}
 
-		u_long NonBlocking = 1;
-		ioctlsocket(TcpListenSocket, FIONBIO, &NonBlocking);
-
-		int ReuseAddr = 1;
-		setsockopt(TcpListenSocket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&ReuseAddr), sizeof(ReuseAddr));
-
-		sockaddr_in TcpAddr{};
-		TcpAddr.sin_family = AF_INET;
-		TcpAddr.sin_addr.s_addr = INADDR_ANY;
-		TcpAddr.sin_port = htons(TcpPort);
-
-		if (bind(TcpListenSocket, reinterpret_cast<sockaddr*>(&TcpAddr), sizeof(TcpAddr)) == SOCKET_ERROR)
-		{
-			Stop();
-			return false;
-		}
-		if (listen(TcpListenSocket, SOMAXCONN) == SOCKET_ERROR)
-		{
-			Stop();
-			return false;
-		}
-
-		// UDP Socket
-		UdpSocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+		// UDP Socket (non-blocking bound to UdpPort)
+		UdpSocket = IceBrawlerNet::UdpUtils::CreateBoundNonBlockingSocket(UdpPort);
 		if (UdpSocket == INVALID_SOCKET)
-		{
-			Stop();
-			return false;
-		}
-		ioctlsocket(UdpSocket, FIONBIO, &NonBlocking);
-
-		sockaddr_in UdpBindAddr{};
-		UdpBindAddr.sin_family = AF_INET;
-		UdpBindAddr.sin_addr.s_addr = INADDR_ANY;
-		UdpBindAddr.sin_port = htons(UdpPort);
-
-		if (bind(UdpSocket, reinterpret_cast<sockaddr*>(&UdpBindAddr), sizeof(UdpBindAddr)) == SOCKET_ERROR)
 		{
 			Stop();
 			return false;
@@ -91,27 +59,17 @@ namespace IceBrawlerServer
 		{
 			if (Player != nullptr)
 			{
-				if (Player->TcpSocket != INVALID_SOCKET)
-				{
-					closesocket(Player->TcpSocket);
-				}
+				IceBrawlerNet::TcpUtils::CloseSocketSafe(Player->TcpSocket);
 				delete Player;
 			}
 		});
 		ActivePlayers.Clear();
 		PlayerMap.Clear();
 		EventQueue.Clear();
+		Monitor.Reset();
 
-		if (TcpListenSocket != INVALID_SOCKET)
-		{
-			closesocket(TcpListenSocket);
-			TcpListenSocket = INVALID_SOCKET;
-		}
-		if (UdpSocket != INVALID_SOCKET)
-		{
-			closesocket(UdpSocket);
-			UdpSocket = INVALID_SOCKET;
-		}
+		IceBrawlerNet::TcpUtils::CloseSocketSafe(TcpListenSocket);
+		IceBrawlerNet::UdpUtils::CloseSocketSafe(UdpSocket);
 		if (WsaInitialized)
 		{
 			WSACleanup();
@@ -171,18 +129,20 @@ namespace IceBrawlerServer
 				break;
 			}
 
-			if (ActivePlayers.Size() >= static_cast<size_t>(IceBrawlerNet::MAX_PLAYERS))
+			// Allow extra socket headroom beyond MAX_SERVER_PLAYERS so applicants over capacity
+			// can complete TCP handshake and receive an explicit TcpConnectReject reason.
+			if (ActivePlayers.Size() >= static_cast<size_t>(IceBrawlerNet::MAX_SERVER_PLAYERS + 16))
 			{
 				closesocket(ClientSock);
 				continue;
 			}
 
-			u_long NonBlocking = 1;
-			ioctlsocket(ClientSock, FIONBIO, &NonBlocking);
+			IceBrawlerNet::TcpUtils::SetNonBlocking(ClientSock);
 
 			FServerPlayer* NewPlayer = new FServerPlayer();
 			NewPlayer->PlayerId = NextPlayerId++;
 			NewPlayer->TcpSocket = ClientSock;
+			NewPlayer->ConnectedTimeSec = CurrentTimeSec;
 			NewPlayer->LastHeartbeatTime = CurrentTimeSec;
 			std::snprintf(NewPlayer->PlayerName, sizeof(NewPlayer->PlayerName), "Player_%u", NewPlayer->PlayerId);
 
@@ -197,7 +157,7 @@ namespace IceBrawlerServer
 
 	void FServerNetwork::ReadTcpClients(double CurrentTimeSec)
 	{
-		IceBrawlerDSA::TCustomDynamicArray<uint32_t> ToDisconnect;
+		IceBrawlerDSA::TCustomSinglyLinkedList<uint32_t> ToDisconnect;
 
 		ActivePlayers.ForEach([&](FServerPlayer* Player)
 		{
@@ -212,12 +172,9 @@ namespace IceBrawlerServer
 				const int BytesRead = recv(Player->TcpSocket, reinterpret_cast<char*>(TempBuf), sizeof(TempBuf), 0);
 				if (BytesRead > 0)
 				{
-					Stats.BytesReceived += static_cast<uint64_t>(BytesRead);
+					Monitor.RecordReceivedBytes(static_cast<size_t>(BytesRead));
 					Player->LastHeartbeatTime = CurrentTimeSec;
-					for (int i = 0; i < BytesRead; ++i)
-					{
-						Player->TcpRecvBuffer.PushBack(TempBuf[i]);
-					}
+					Player->TcpFramer.AppendBytes(TempBuf, static_cast<size_t>(BytesRead));
 				}
 				else if (BytesRead == 0)
 				{
@@ -235,47 +192,32 @@ namespace IceBrawlerServer
 				}
 			}
 
-			// Extract complete framed packets from TcpRecvBuffer
-			while (Player->TcpRecvBuffer.Size() >= sizeof(IceBrawlerNet::FPacketHeader))
+			// Extract complete framed packets from TcpFramer
+			while (true)
 			{
-				IceBrawlerNet::FPacketHeader Header{};
-				std::memcpy(&Header, Player->TcpRecvBuffer.RawData(), sizeof(IceBrawlerNet::FPacketHeader));
-
-				if (Header.Magic != IceBrawlerNet::PACKET_MAGIC || Header.PayloadLength > 4096)
-				{
-					Stats.InvalidPackets++;
-					Player->TcpRecvBuffer.Clear();
-					break;
-				}
-
-				const size_t TotalPacketSize = sizeof(IceBrawlerNet::FPacketHeader) + Header.PayloadLength;
-				if (Player->TcpRecvBuffer.Size() < TotalPacketSize)
-				{
-					break;
-				}
-
-				Stats.PacketsReceived++;
 				FIncomingNetEvent Ev{};
+				const auto Res = Player->TcpFramer.TryPopPacket(Ev.Header, Ev.RawPayload);
+				if (Res == IceBrawlerNet::FTcpStreamFramer::EFramePopResult::InvalidStream)
+				{
+					Monitor.RecordInvalidPacket();
+					break;
+				}
+				if (Res == IceBrawlerNet::FTcpStreamFramer::EFramePopResult::NeedMoreData)
+				{
+					break;
+				}
+
+				Monitor.RecordReceivedPacket();
 				Ev.IsTcp = true;
 				Ev.PlayerId = Player->PlayerId;
-				Ev.Header = Header;
-				for (size_t i = 0; i < Header.PayloadLength; ++i)
-				{
-					Ev.RawPayload.PushBack(Player->TcpRecvBuffer[sizeof(IceBrawlerNet::FPacketHeader) + i]);
-				}
 				EventQueue.Enqueue(std::move(Ev));
-
-				// Remove consumed bytes
-				for (size_t i = 0; i < TotalPacketSize; ++i)
-				{
-					Player->TcpRecvBuffer.RemoveAt(0);
-				}
 			}
 		});
 
-		for (size_t i = 0; i < ToDisconnect.Size(); ++i)
+		uint32_t DiscId = 0;
+		while (ToDisconnect.PopFront(DiscId))
 		{
-			DisconnectPlayer(ToDisconnect[i]);
+			DisconnectPlayer(DiscId);
 		}
 	}
 
@@ -285,26 +227,19 @@ namespace IceBrawlerServer
 		while (true)
 		{
 			sockaddr_in SenderAddr{};
-			int AddrLen = sizeof(SenderAddr);
-			const int BytesRead = recvfrom(
-				UdpSocket,
-				reinterpret_cast<char*>(RecvBuf),
-				sizeof(RecvBuf),
-				0,
-				reinterpret_cast<sockaddr*>(&SenderAddr),
-				&AddrLen);
+			const int BytesRead = IceBrawlerNet::UdpUtils::ReceiveDatagram(UdpSocket, RecvBuf, sizeof(RecvBuf), SenderAddr);
 
 			if (BytesRead <= 0)
 			{
 				break;
 			}
 
-			Stats.BytesReceived += static_cast<uint64_t>(BytesRead);
+			Monitor.RecordReceivedBytes(static_cast<size_t>(BytesRead));
 
 			IceBrawlerNet::FPacketHeader Header{};
 			if (!IceBrawlerNet::FPacketDeserializer::ValidateHeader(RecvBuf, static_cast<size_t>(BytesRead), Header))
 			{
-				Stats.InvalidPackets++;
+				Monitor.RecordInvalidPacket();
 				continue;
 			}
 
@@ -321,17 +256,14 @@ namespace IceBrawlerServer
 						0,
 						AckBuf))
 				{
-					const int Sent = sendto(
+					const int Sent = IceBrawlerNet::UdpUtils::SendDatagram(
 						UdpSocket,
-						reinterpret_cast<const char*>(AckBuf.RawData()),
-						static_cast<int>(AckBuf.Size()),
-						0,
-						reinterpret_cast<const sockaddr*>(&SenderAddr),
-						sizeof(SenderAddr));
+						AckBuf.RawData(),
+						AckBuf.Size(),
+						SenderAddr);
 					if (Sent > 0)
 					{
-						Stats.PacketsSent++;
-						Stats.BytesSent += static_cast<uint64_t>(Sent);
+						Monitor.RecordSent(static_cast<size_t>(Sent));
 					}
 				}
 				continue;
@@ -347,18 +279,19 @@ namespace IceBrawlerServer
 			Player->HasUdpAddr = true;
 			Player->LastHeartbeatTime = CurrentTimeSec;
 
-			// Reject duplicate / out-of-order UDP input packets
-			if (Header.SequenceNumber <= Player->LastUdpInputSeq)
+			// Reject duplicate / out-of-order UDP input packets and count sequence gaps
+			uint32_t DroppedCount = 0;
+			if (Player->UdpInputTracker.Evaluate(Header.SequenceNumber, DroppedCount) ==
+				IceBrawlerNet::FUdpSequenceTracker::ESequenceStatus::DuplicateOrOutOfOrder)
 			{
-				Stats.OutOfOrderPackets++;
+				Monitor.RecordOutOfOrder();
 				continue;
 			}
-			if (Player->LastUdpInputSeq > 0 && Header.SequenceNumber > Player->LastUdpInputSeq + 1)
+			if (DroppedCount > 0)
 			{
-				Stats.DroppedPackets += static_cast<uint64_t>(Header.SequenceNumber - Player->LastUdpInputSeq - 1);
+				Monitor.RecordDropped(DroppedCount);
 			}
-			Player->LastUdpInputSeq = Header.SequenceNumber;
-			Stats.PacketsReceived++;
+			Monitor.RecordReceivedPacket();
 
 			FIncomingNetEvent Ev{};
 			Ev.IsTcp = false;
@@ -386,27 +319,11 @@ namespace IceBrawlerServer
 
 	bool FServerNetwork::SendRawTcp(SOCKET Sock, const uint8_t* Data, size_t Len)
 	{
-		if (Sock == INVALID_SOCKET || Data == nullptr || Len == 0)
+		if (!IceBrawlerNet::TcpUtils::SendAll(Sock, Data, Len))
 		{
 			return false;
 		}
-		size_t TotalSent = 0;
-		while (TotalSent < Len)
-		{
-			const int Sent = send(Sock, reinterpret_cast<const char*>(Data + TotalSent), static_cast<int>(Len - TotalSent), 0);
-			if (Sent == SOCKET_ERROR)
-			{
-				const int Err = WSAGetLastError();
-				if (Err == WSAEWOULDBLOCK)
-				{
-					continue;
-				}
-				return false;
-			}
-			TotalSent += static_cast<size_t>(Sent);
-		}
-		Stats.PacketsSent++;
-		Stats.BytesSent += static_cast<uint64_t>(TotalSent);
+		Monitor.RecordSent(Len);
 		return true;
 	}
 
@@ -417,12 +334,11 @@ namespace IceBrawlerServer
 		{
 			return false;
 		}
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> Buffer;
-		if (!IceBrawlerNet::FPacketSerializer::Serialize(Type, PlayerId, ServerSeqCounter++, 0, Payload, Length, Buffer))
+		if (!IceBrawlerNet::FPacketSerializer::Serialize(Type, PlayerId, ServerSeqCounter++, 0, Payload, Length, ReusableTcpSendBuf))
 		{
 			return false;
 		}
-		return SendRawTcp(Player->TcpSocket, Buffer.RawData(), Buffer.Size());
+		return SendRawTcp(Player->TcpSocket, ReusableTcpSendBuf.RawData(), ReusableTcpSendBuf.Size());
 	}
 
 	void FServerNetwork::BroadcastTcp(IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length)
@@ -438,7 +354,6 @@ namespace IceBrawlerServer
 
 	void FServerNetwork::BroadcastUdpSnapshot(const IceBrawlerNet::FWorldSnapshotPayload& Snapshot)
 	{
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> Buffer;
 		const uint32_t NowMs = TimeSecToMs(Snapshot.RemainingTimeSec);
 		if (!IceBrawlerNet::FPacketSerializer::SerializeStruct(
 				IceBrawlerNet::EMessageType::UdpWorldSnapshot,
@@ -446,7 +361,7 @@ namespace IceBrawlerServer
 				ServerSeqCounter++,
 				NowMs,
 				Snapshot,
-				Buffer))
+				ReusableUdpSendBuf))
 		{
 			return;
 		}
@@ -455,20 +370,101 @@ namespace IceBrawlerServer
 		{
 			if (Player != nullptr && Player->IsConnected && Player->HasUdpAddr)
 			{
-				const int Sent = sendto(
+				const int Sent = IceBrawlerNet::UdpUtils::SendDatagram(
 					UdpSocket,
-					reinterpret_cast<const char*>(Buffer.RawData()),
-					static_cast<int>(Buffer.Size()),
-					0,
-					reinterpret_cast<const sockaddr*>(&Player->UdpAddr),
-					sizeof(Player->UdpAddr));
+					ReusableUdpSendBuf.RawData(),
+					ReusableUdpSendBuf.Size(),
+					Player->UdpAddr);
 				if (Sent > 0)
 				{
-					Stats.PacketsSent++;
-					Stats.BytesSent += static_cast<uint64_t>(Sent);
+					Monitor.RecordSent(static_cast<size_t>(Sent));
 				}
 			}
 		});
+	}
+
+	void FServerNetwork::BroadcastTcpToMatch(uint32_t MatchId, IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length)
+	{
+		if (MatchId == 0)
+		{
+			return;
+		}
+		ActivePlayers.ForEach([&](FServerPlayer* Player)
+		{
+			if (Player != nullptr && Player->IsConnected && Player->MatchId == MatchId)
+			{
+				SendTcpToPlayer(Player->PlayerId, Type, Payload, Length);
+			}
+		});
+	}
+
+	void FServerNetwork::BroadcastUdpSnapshotToMatch(uint32_t MatchId, const IceBrawlerNet::FWorldSnapshotPayload& Snapshot)
+	{
+		if (MatchId == 0)
+		{
+			return;
+		}
+		const uint32_t NowMs = TimeSecToMs(Snapshot.RemainingTimeSec);
+		if (!IceBrawlerNet::FPacketSerializer::SerializeStruct(
+				IceBrawlerNet::EMessageType::UdpWorldSnapshot,
+				0,
+				ServerSeqCounter++,
+				NowMs,
+				Snapshot,
+				ReusableUdpSendBuf))
+		{
+			return;
+		}
+
+		ActivePlayers.ForEach([&](FServerPlayer* Player)
+		{
+			if (Player != nullptr && Player->IsConnected && Player->HasUdpAddr && Player->MatchId == MatchId)
+			{
+				const int Sent = IceBrawlerNet::UdpUtils::SendDatagram(
+					UdpSocket,
+					ReusableUdpSendBuf.RawData(),
+					ReusableUdpSendBuf.Size(),
+					Player->UdpAddr);
+				if (Sent > 0)
+				{
+					Monitor.RecordSent(static_cast<size_t>(Sent));
+				}
+			}
+		});
+	}
+
+	int FServerNetwork::GetPlayerCountInMatch(uint32_t MatchId) const
+	{
+		if (MatchId == 0)
+		{
+			return 0;
+		}
+		int Count = 0;
+		ActivePlayers.ForEach([&](FServerPlayer* Player)
+		{
+			if (Player != nullptr && Player->MatchId == MatchId)
+			{
+				++Count;
+			}
+		});
+		return Count;
+	}
+
+	int FServerNetwork::GetValidatedPlayerCountInMatch(uint32_t MatchId) const
+	{
+		if (MatchId == 0)
+		{
+			return 0;
+		}
+		int Count = 0;
+		ActivePlayers.ForEach([&](FServerPlayer* Player)
+		{
+			if (Player != nullptr && Player->MatchId == MatchId && Player->NameValidated)
+			{
+				++Count;
+			}
+		});
+		return Count;
 	}
 
 	void FServerNetwork::DisconnectPlayer(uint32_t PlayerId)

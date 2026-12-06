@@ -30,6 +30,8 @@ public:
 
 private:
 	TArray<FSlateGradientStop> Stops;
+	mutable TArray<FSlateGradientStop> CachedScaledStops;
+	mutable FVector2f CachedGradientSize = FVector2f(-1.0f, -1.0f);
 	EOrientation Orientation = Orient_Vertical;
 	FVector4f CornerRadius = FVector4f(0.0f);
 };
@@ -169,6 +171,8 @@ private:
 	FSlateRoundedBoxBrush BgBrush = FSlateRoundedBoxBrush(IceBrawlerUI::Palette::GlassFill, 10.0f);
 	FSlateRoundedBoxBrush GlowBrush = FSlateRoundedBoxBrush(FLinearColor::Transparent, 13.0f);
 	bool bHoveredLocal = false;
+	bool bVisualsInitialized = false;
+	bool bLastPressed = false;
 	float HoverAlpha = 0.0f;
 };
 
@@ -217,6 +221,8 @@ private:
 	FSlateRoundedBoxBrush BadgeBrush = FSlateRoundedBoxBrush(IceBrawlerUI::Palette::NavyDeep, 26.0f);
 	FSlateRoundedBoxBrush OverlayScrimBrush = FSlateRoundedBoxBrush(IceBrawlerUI::Palette::NavyDeep, 14.0f);
 	bool bHoveredLocal = false;
+	bool bVisualsInitialized = false;
+	bool bLastPressed = false;
 	float HoverAlpha = 0.0f;
 };
 
@@ -244,6 +250,7 @@ private:
 	FSlateRoundedBoxBrush TrackBrush = FSlateRoundedBoxBrush(IceBrawlerUI::Palette::SlateTrack, 16.0f);
 	FSlateRoundedBoxBrush KnobBrush = FSlateRoundedBoxBrush(IceBrawlerUI::Palette::FrostIvory, 12.0f);
 	TSharedPtr<SBox> KnobTransformBox;
+	bool bVisualsInitialized = false;
 	float KnobT = 1.0f;
 };
 

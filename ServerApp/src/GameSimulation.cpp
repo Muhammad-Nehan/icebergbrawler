@@ -1,5 +1,5 @@
 #include "../include/GameSimulation.h"
-#include "../../Shared/DSA/CustomSort.h"
+#include "../../Source/DSA/Algorithms/Sorting/CustomSort.h"
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -53,18 +53,31 @@ namespace IceBrawlerServer
 		}
 	}
 
-	FGameSimulation::FGameSimulation(FServerNetwork& InNetwork)
+	FGameSimulation::FGameSimulation(FServerNetwork& InNetwork, uint32_t InMatchId)
 		: Network(InNetwork)
+		, MatchId(InMatchId)
 	{
+	}
+
+	bool FGameSimulation::IsAcceptingNewPlayers() const
+	{
+		return !bSoloPracticeMode
+			&& MatchPhase == IceBrawlerNet::EMatchPhase::Matchmaking
+			&& GetPlayerCount() < IceBrawlerNet::MAX_PLAYERS;
 	}
 
 	void FGameSimulation::Tick(float DeltaSec, double CurrentTimeSec)
 	{
-		++ServerTickCounter;
 		ProcessNetworkEvents(CurrentTimeSec);
+		TickMatch(DeltaSec, CurrentTimeSec);
+	}
 
-		// Auto-reset server to Matchmaking whenever all players disconnect
-		if (Network.GetPlayerList().Size() == 0)
+	void FGameSimulation::TickMatch(float DeltaSec, double CurrentTimeSec)
+	{
+		++ServerTickCounter;
+
+		// Auto-reset match to Matchmaking whenever all players disconnect
+		if (GetPlayerCount() == 0)
 		{
 			if (MatchPhase != IceBrawlerNet::EMatchPhase::Matchmaking || bSoloPracticeMode)
 			{
@@ -95,7 +108,7 @@ namespace IceBrawlerServer
 			UpdateRoundResults(DeltaSec, CurrentTimeSec);
 			break;
 		case IceBrawlerNet::EMatchPhase::FinalResults:
-			Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+			Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 			{
 				if (P != nullptr && P->IsEliminated)
 				{
@@ -112,6 +125,19 @@ namespace IceBrawlerServer
 		case IceBrawlerNet::EMatchPhase::MatchFailed:
 		default:
 			break;
+		}
+	}
+
+	void FGameSimulation::OnPlayerDisconnected()
+	{
+		if (IsEmpty())
+		{
+			return;
+		}
+		if (MatchPhase == IceBrawlerNet::EMatchPhase::Matchmaking ||
+			MatchPhase == IceBrawlerNet::EMatchPhase::Lobby)
+		{
+			BroadcastLobbyState();
 		}
 	}
 
@@ -171,7 +197,7 @@ namespace IceBrawlerServer
 		}
 
 		bool bDuplicate = false;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* Other)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* Other)
 		{
 			if (Other != nullptr && Other != Player && Other->NameValidated && EqualsIgnoreCase(Other->PlayerName, CleanName))
 			{
@@ -197,6 +223,14 @@ namespace IceBrawlerServer
 		FIncomingNetEvent Ev{};
 		while (Network.PopEvent(Ev))
 		{
+			if (FServerPlayer* Player = Network.FindPlayer(Ev.PlayerId))
+			{
+				if (Player->MatchId == 0 && Ev.IsTcp &&
+					static_cast<IceBrawlerNet::EMessageType>(Ev.Header.MessageType) == IceBrawlerNet::EMessageType::TcpConnectReq)
+				{
+					Player->MatchId = MatchId;
+				}
+			}
 			if (Ev.IsTcp)
 			{
 				HandleTcpEvent(Ev, CurrentTimeSec);
@@ -211,7 +245,7 @@ namespace IceBrawlerServer
 	void FGameSimulation::HandleTcpEvent(const FIncomingNetEvent& Ev, double CurrentTimeSec)
 	{
 		FServerPlayer* Player = Network.FindPlayer(Ev.PlayerId);
-		if (Player == nullptr)
+		if (Player == nullptr || Player->MatchId != MatchId)
 		{
 			return;
 		}
@@ -242,7 +276,7 @@ namespace IceBrawlerServer
 			Player->ThirdPlaces = 0;
 			Player->IsEliminated = false;
 
-			if (Network.GetPlayerList().Size() > 1)
+			if (GetPlayerCount() > 1)
 			{
 				bSoloPracticeMode = false;
 			}
@@ -262,7 +296,7 @@ namespace IceBrawlerServer
 		}
 		else if (Type == IceBrawlerNet::EMessageType::TcpStartSoloPractice)
 		{
-			if (Network.GetPlayerList().Size() == 1 && MatchPhase != IceBrawlerNet::EMatchPhase::Playing)
+			if (GetPlayerCount() == 1 && MatchPhase != IceBrawlerNet::EMatchPhase::Playing)
 			{
 				bSoloPracticeMode = true;
 				Player->TotalScore = 0;
@@ -292,7 +326,7 @@ namespace IceBrawlerServer
 					if (Player->IsReady)
 					{
 						// Clear any other player's tentative un-locked preview of this newly reserved fighter
-						Network.GetPlayerList().ForEach([&](FServerPlayer* Other)
+						Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* Other)
 						{
 							if (Other != nullptr && Other != Player && !Other->IsReady &&
 								static_cast<uint8_t>(Other->Animal) == RequestedAnimal)
@@ -312,7 +346,7 @@ namespace IceBrawlerServer
 			BroadcastLobbyState();
 
 			if (!bSoloPracticeMode &&
-				Network.GetPlayerList().Size() >= static_cast<size_t>(IceBrawlerNet::MIN_PLAYERS_TO_START) &&
+				GetValidatedPlayerCount() >= IceBrawlerNet::MIN_PLAYERS_TO_START &&
 				AreAllPlayersLocked())
 			{
 				if (PhaseTimerSec > 1.5f)
@@ -323,8 +357,8 @@ namespace IceBrawlerServer
 		}
 		else if (Type == IceBrawlerNet::EMessageType::TcpForceStart)
 		{
-			const size_t Count = Network.GetPlayerList().Size();
-			const bool bCanStartMultiplayer = (!bSoloPracticeMode && Count >= static_cast<size_t>(IceBrawlerNet::MIN_PLAYERS_TO_START));
+			const int Count = GetValidatedPlayerCount();
+			const bool bCanStartMultiplayer = (!bSoloPracticeMode && Count >= IceBrawlerNet::MIN_PLAYERS_TO_START);
 			const bool bCanStartSolo = (bSoloPracticeMode && Count == 1);
 
 			if (MatchPhase == IceBrawlerNet::EMatchPhase::Lobby)
@@ -349,7 +383,7 @@ namespace IceBrawlerServer
 			{
 				if (bCanStartSolo || bCanStartMultiplayer)
 				{
-					Network.GetPlayerList().ForEach([](FServerPlayer* P)
+					Network.ForEachPlayerInMatch(MatchId, [](FServerPlayer* P)
 					{
 						if (P != nullptr)
 						{
@@ -396,7 +430,7 @@ namespace IceBrawlerServer
 			return;
 		}
 		FServerPlayer* Player = Network.FindPlayer(Ev.PlayerId);
-		if (Player == nullptr)
+		if (Player == nullptr || Player->MatchId != MatchId)
 		{
 			return;
 		}
@@ -441,8 +475,8 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::UpdateMatchmaking(float DeltaSec, double /*CurrentTimeSec*/)
 	{
-		const size_t Count = Network.GetPlayerList().Size();
-		if (Count >= static_cast<size_t>(IceBrawlerNet::MAX_PLAYERS))
+		const int Count = GetValidatedPlayerCount();
+		if (Count >= IceBrawlerNet::MAX_PLAYERS)
 		{
 			StartLobby();
 			return;
@@ -458,7 +492,7 @@ namespace IceBrawlerServer
 
 		if (PhaseTimerSec <= 0.0f)
 		{
-			if (Count >= static_cast<size_t>(IceBrawlerNet::MIN_PLAYERS_TO_START))
+			if (Count >= IceBrawlerNet::MIN_PLAYERS_TO_START)
 			{
 				StartLobby();
 			}
@@ -473,7 +507,7 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::StartLobby()
 	{
-		Network.GetPlayerList().ForEach([](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [](FServerPlayer* P)
 		{
 			if (P != nullptr)
 			{
@@ -489,12 +523,12 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::UpdateLobby(float DeltaSec, double CurrentTimeSec)
 	{
-		const size_t Count = Network.GetPlayerList().Size();
+		const int Count = GetPlayerCount();
 
 		// Enforce minimum 3 players for multiplayer drafts; return to matchmaking if someone leaves below 3
-		if (!bSoloPracticeMode && Count < static_cast<size_t>(IceBrawlerNet::MIN_PLAYERS_TO_START))
+		if (!bSoloPracticeMode && Count < IceBrawlerNet::MIN_PLAYERS_TO_START)
 		{
-			Network.GetPlayerList().ForEach([](FServerPlayer* P)
+			Network.ForEachPlayerInMatch(MatchId, [](FServerPlayer* P)
 			{
 				if (P != nullptr)
 				{
@@ -526,7 +560,7 @@ namespace IceBrawlerServer
 			BroadcastLobbyState();
 		}
 
-		if (!bSoloPracticeMode && Count >= static_cast<size_t>(IceBrawlerNet::MIN_PLAYERS_TO_START) && PhaseTimerSec <= 0.0f)
+		if (!bSoloPracticeMode && Count >= IceBrawlerNet::MIN_PLAYERS_TO_START && PhaseTimerSec <= 0.0f)
 		{
 			AutoAssignRemainingAnimals();
 			BroadcastLobbyState();
@@ -537,7 +571,7 @@ namespace IceBrawlerServer
 	uint8_t FGameSimulation::GetLockedAnimalsMask() const
 	{
 		uint8_t Mask = 0;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && P->IsReady && P->Animal != IceBrawlerNet::EAnimalType::None)
 			{
@@ -549,13 +583,13 @@ namespace IceBrawlerServer
 
 	bool FGameSimulation::AreAllPlayersLocked() const
 	{
-		const size_t Count = Network.GetPlayerList().Size();
+		const int Count = GetValidatedPlayerCount();
 		if (Count == 0)
 		{
 			return false;
 		}
 		bool bAllLocked = true;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P == nullptr || !P->IsReady || P->Animal == IceBrawlerNet::EAnimalType::None)
 			{
@@ -569,7 +603,7 @@ namespace IceBrawlerServer
 	{
 		uint8_t Mask = GetLockedAnimalsMask();
 		// First lock any unlocked player's valid tentative preview if still free
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && !P->IsReady && P->Animal != IceBrawlerNet::EAnimalType::None)
 			{
@@ -586,7 +620,7 @@ namespace IceBrawlerServer
 			}
 		});
 		// Then fill any remaining unassigned players from open slots
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && (!P->IsReady || P->Animal == IceBrawlerNet::EAnimalType::None))
 			{
@@ -615,7 +649,7 @@ namespace IceBrawlerServer
 		ScheduledEvents.Clear();
 
 		uint8_t Index = 0;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P == nullptr)
 			{
@@ -664,13 +698,13 @@ namespace IceBrawlerServer
 			++Index;
 		});
 
-		Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpRoundStart, &CurrentRound, sizeof(CurrentRound));
+		Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpRoundStart, &CurrentRound, sizeof(CurrentRound));
 		BroadcastWorldSnapshot(CurrentTimeSec);
 	}
 
 	void FGameSimulation::UpdatePlaying(float DeltaSec, double CurrentTimeSec)
 	{
-		const bool bIsSoloPractice = bSoloPracticeMode && (Network.GetPlayerList().Size() <= 1);
+		const bool bIsSoloPractice = bSoloPracticeMode && (GetPlayerCount() <= 1);
 		if (!bIsSoloPractice)
 		{
 			PhaseTimerSec -= DeltaSec;
@@ -681,7 +715,7 @@ namespace IceBrawlerServer
 		}
 		ProcessScheduledEvents(CurrentTimeSec);
 
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P == nullptr)
 			{
@@ -700,7 +734,7 @@ namespace IceBrawlerServer
 		ResolvePlayerCollisions(CurrentTimeSec);
 
 		int ActiveCount = 0;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && !P->IsEliminated)
 			{
@@ -1066,7 +1100,7 @@ namespace IceBrawlerServer
 	void FGameSimulation::ResolvePlayerCollisions(double CurrentTimeSec)
 	{
 		IceBrawlerDSA::TCustomDynamicArray<FServerPlayer*> List;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && !P->IsEliminated)
 			{
@@ -1144,7 +1178,7 @@ namespace IceBrawlerServer
 					Charger->VelY *= Config.SprintSelfMomentumKeep;
 
 					IceBrawlerNet::FCombatEventPayload TackleEv{Charger->PlayerId, Target->PlayerId, static_cast<uint8_t>(TDef ? 6 : 3), Dmg};
-					Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &TackleEv, sizeof(TackleEv));
+					Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpCombatEvent, &TackleEv, sizeof(TackleEv));
 				};
 
 				if (ACanCharge && BCanCharge)
@@ -1160,7 +1194,7 @@ namespace IceBrawlerServer
 					ApplyKnockbackAndCheckKnockdown(B, Nx, Ny, ImpB, std::fmin(220.0f, ImpB * 0.22f), CurrentTimeSec);
 
 					IceBrawlerNet::FCombatEventPayload ClashEv{A->PlayerId, B->PlayerId, 3, DmgA};
-					Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &ClashEv, sizeof(ClashEv));
+					Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpCombatEvent, &ClashEv, sizeof(ClashEv));
 				}
 				else if (ACanCharge && (A->VelX * Nx + A->VelY * Ny) > 180.0f)
 				{
@@ -1218,7 +1252,7 @@ namespace IceBrawlerServer
 
 		const float EffectiveRange = Config.AttackRangeCm + ProfA.RangeBonusCm;
 
-		Network.GetPlayerList().ForEach([&](FServerPlayer* Victim)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* Victim)
 		{
 			if (Victim == nullptr || Victim == Attacker || Victim->IsEliminated)
 			{
@@ -1258,7 +1292,7 @@ namespace IceBrawlerServer
 				// Perfect timed parry deflects momentum back onto the attacker!
 				ApplyKnockbackAndCheckKnockdown(Attacker, -DirX, -DirY, 540.0f / ProfA.Mass, 110.0f, CurrentTimeSec);
 				IceBrawlerNet::FCombatEventPayload ParryEv{Attacker->PlayerId, Victim->PlayerId, 6, 0};
-				Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &ParryEv, sizeof(ParryEv));
+				Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpCombatEvent, &ParryEv, sizeof(ParryEv));
 				return;
 			}
 
@@ -1283,7 +1317,7 @@ namespace IceBrawlerServer
 			CombatEv.VictimId = Victim->PlayerId;
 			CombatEv.EventKind = Defending ? 6 : (IsKick ? 2 : 1);
 			CombatEv.DamageDealt = Dmg;
-			Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpCombatEvent, &CombatEv, sizeof(CombatEv));
+			Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpCombatEvent, &CombatEv, sizeof(CombatEv));
 		});
 	}
 
@@ -1341,7 +1375,7 @@ namespace IceBrawlerServer
 		}
 
 		const uint32_t ElimId = Player->PlayerId;
-		Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpPlayerEliminated, &ElimId, sizeof(ElimId));
+		Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpPlayerEliminated, &ElimId, sizeof(ElimId));
 	}
 
 	void FGameSimulation::SimulateWaterSink(FServerPlayer* P, float DeltaSec, double CurrentTimeSec)
@@ -1402,7 +1436,7 @@ namespace IceBrawlerServer
 			ScheduledEvents.Pop(Ev);
 
 			FServerPlayer* P = Network.FindPlayer(Ev.PlayerId);
-			if (P == nullptr || P->IsEliminated)
+			if (P == nullptr || P->MatchId != MatchId || P->IsEliminated)
 			{
 				continue;
 			}
@@ -1421,7 +1455,7 @@ namespace IceBrawlerServer
 	void FGameSimulation::EndRound(double CurrentTimeSec)
 	{
 		IceBrawlerDSA::TCustomDynamicArray<FServerPlayer*> Ranked;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr)
 			{
@@ -1532,21 +1566,21 @@ namespace IceBrawlerServer
 			MatchPhase = IceBrawlerNet::EMatchPhase::FinalResults;
 			PhaseTimerSec = 0.0f;
 			FinalResultsSnapshotAccum = 0.0;
-			Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpMatchEnd, &RoundPayload, sizeof(RoundPayload));
+			Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpMatchEnd, &RoundPayload, sizeof(RoundPayload));
 			BroadcastWorldSnapshot(CurrentTimeSec);
 		}
 		else
 		{
 			MatchPhase = IceBrawlerNet::EMatchPhase::RoundResults;
 			PhaseTimerSec = IceBrawlerNet::ROUND_RESULTS_DURATION_SEC;
-			Network.BroadcastTcp(IceBrawlerNet::EMessageType::TcpRoundEnd, &RoundPayload, sizeof(RoundPayload));
+			Network.BroadcastTcpToMatch(MatchId, IceBrawlerNet::EMessageType::TcpRoundEnd, &RoundPayload, sizeof(RoundPayload));
 			BroadcastWorldSnapshot(CurrentTimeSec);
 		}
 	}
 
 	void FGameSimulation::UpdateRoundResults(float DeltaSec, double CurrentTimeSec)
 	{
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && P->IsEliminated)
 			{
@@ -1569,13 +1603,14 @@ namespace IceBrawlerServer
 	void FGameSimulation::BroadcastLobbyState()
 	{
 		IceBrawlerNet::FLobbyStatePayload Payload{};
+		Payload.MatchId = MatchId;
 		Payload.MatchPhase = static_cast<uint8_t>(MatchPhase);
 		Payload.LockedCharactersMask = GetLockedAnimalsMask();
 		Payload.IsSoloPractice = bSoloPracticeMode ? 1 : 0;
 		Payload.CountdownSec = PhaseTimerSec;
 
 		uint8_t Idx = 0;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && P->NameValidated && Idx < IceBrawlerNet::MAX_PLAYERS)
 			{
@@ -1593,20 +1628,21 @@ namespace IceBrawlerServer
 		const auto MsgType = (MatchPhase == IceBrawlerNet::EMatchPhase::Matchmaking || MatchPhase == IceBrawlerNet::EMatchPhase::MatchFailed)
 			? IceBrawlerNet::EMessageType::TcpMatchmakingState
 			: IceBrawlerNet::EMessageType::TcpLobbyState;
-		Network.BroadcastTcp(MsgType, &Payload, sizeof(Payload));
+		Network.BroadcastTcpToMatch(MatchId, MsgType, &Payload, sizeof(Payload));
 	}
 
 	void FGameSimulation::BroadcastWorldSnapshot(double /*CurrentTimeSec*/)
 	{
 		IceBrawlerNet::FWorldSnapshotPayload Snap{};
 		Snap.ServerTick = ServerTickCounter;
+		Snap.MatchId = MatchId;
 		Snap.MatchPhase = static_cast<uint8_t>(MatchPhase);
 		Snap.CurrentRound = CurrentRound;
 		Snap.RemainingTimeSec = PhaseTimerSec;
 
 		uint8_t Idx = 0;
 		uint8_t Active = 0;
-		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
+		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && P->NameValidated && Idx < IceBrawlerNet::MAX_PLAYERS)
 			{
@@ -1635,6 +1671,17 @@ namespace IceBrawlerServer
 		});
 		Snap.PlayerCount = Idx;
 		Snap.ActivePlayers = Active;
-		Network.BroadcastUdpSnapshot(Snap);
+		// Sort snapshot entries ascending by PlayerId in-place via custom QuickSort so clients can lookup in O(log n)
+		if (Snap.PlayerCount > 1)
+		{
+			IceBrawlerDSA::FCustomSort::QuickSort(
+				Snap.Players,
+				static_cast<size_t>(Snap.PlayerCount),
+				[](const IceBrawlerNet::FPlayerSnapshot& A, const IceBrawlerNet::FPlayerSnapshot& B)
+				{
+					return A.PlayerId < B.PlayerId;
+				});
+		}
+		Network.BroadcastUdpSnapshotToMatch(MatchId, Snap);
 	}
 }

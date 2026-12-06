@@ -1,6 +1,8 @@
 #include "../include/ServerNetwork.h"
-#include "../include/GameSimulation.h"
+#include "../include/MatchManager.h"
 #include "../include/ServerDashboard.h"
+#include "../../Source/CN/ClientServer/ProtocolContract.h"
+#include <mmsystem.h>
 
 #include <chrono>
 #include <cstdio>
@@ -48,19 +50,22 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	FGameSimulation Simulation(Network);
+	FMatchManager MatchManager(Network);
 	FServerDashboard Dashboard;
 	if (!bHeadlessSolo)
 	{
 		Dashboard.Create(GetModuleHandleA(nullptr));
 	}
 
+	// Enable 1 ms Windows multimedia timer resolution so 60 Hz sleep loops do not jitter across 15.6 ms quanta
+	const bool bHighResTimer = (timeBeginPeriod(1) == TIMERR_NOERROR);
+
 	const auto StartClock = std::chrono::steady_clock::now();
 	auto PrevClock = StartClock;
 	double LastDashboardUpdate = 0.0;
 	bool bEverHadClient = false;
 
-	constexpr double FixedStepSec = 1.0 / 60.0;
+	constexpr double FixedStepSec = IceBrawlerNet::FIXED_SIM_STEP_SEC;
 	double Accumulator = 0.0;
 
 	while (bHeadlessSolo || Dashboard.PumpMessages())
@@ -75,7 +80,7 @@ int main(int argc, char* argv[])
 		Network.PollNetwork(ElapsedSec);
 		while (Accumulator >= FixedStepSec)
 		{
-			Simulation.Tick(static_cast<float>(FixedStepSec), ElapsedSec);
+			MatchManager.Tick(static_cast<float>(FixedStepSec), ElapsedSec);
 			Accumulator -= FixedStepSec;
 		}
 
@@ -89,13 +94,13 @@ int main(int argc, char* argv[])
 			break;
 		}
 
-		if (!bHeadlessSolo && (ElapsedSec - LastDashboardUpdate >= 0.1))
+		if (!bHeadlessSolo && (ElapsedSec - LastDashboardUpdate >= 0.25))
 		{
-			Dashboard.UpdateAndRender(Network, Simulation);
+			Dashboard.UpdateAndRender(Network, MatchManager);
 			LastDashboardUpdate = ElapsedSec;
 		}
 
-		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 
 	if (!bHeadlessSolo)
@@ -103,5 +108,9 @@ int main(int argc, char* argv[])
 		Dashboard.Destroy();
 	}
 	Network.Stop();
+	if (bHighResTimer)
+	{
+		timeEndPeriod(1);
+	}
 	return 0;
 }

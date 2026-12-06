@@ -6,6 +6,7 @@
 
 namespace IceBrawlerDSA
 {
+	/** SplitMix64 bit-mixer hash functor for integer keys to prevent clustering in power-of-2 tables. */
 	template <typename K>
 	struct TDefaultHasher
 	{
@@ -21,7 +22,12 @@ namespace IceBrawlerDSA
 
 	/**
 	 * Custom open-addressing Hash Map with linear probing and tombstone deletion.
-	 * Average O(1) Insert, Find, and Remove; automatic rehashing above 70% load factor.
+	 * Automatic table doubling/rehashing triggers above a 70% (Occupied + Tombstone) load factor.
+	 *
+	 * Complexity:
+	 * - Insert / Find / Contains / Remove: Average O(1), Worst O(n) on full-table probe or rehash.
+	 * - ForEach / Clear: O(capacity).
+	 * - Space: O(n).
 	 */
 	template <typename K, typename V, typename Hasher = TDefaultHasher<K>>
 	class TCustomHashMap
@@ -36,8 +42,8 @@ namespace IceBrawlerDSA
 
 		struct FSlot
 		{
-			K Key;
-			V Value;
+			K Key{};
+			V Value{};
 			ESlotState State = ESlotState::Empty;
 		};
 

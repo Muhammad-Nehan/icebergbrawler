@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CustomDynamicArray.h"
+#include "../DynamicArray/CustomDynamicArray.h"
 #include <cstddef>
 
 namespace IceBrawlerDSA
@@ -15,9 +15,14 @@ namespace IceBrawlerDSA
 	};
 
 	/**
-	 * Custom Binary Heap Priority Queue (no STL containers).
-	 * O(log n) Push, O(log n) Pop, O(1) Top.
-	 * Used for time-ordered scheduled gameplay events (recovery timers, cooldowns, round ticks).
+	 * Custom Binary Heap Priority Queue backed by TCustomDynamicArray (zero STL dependency).
+	 * Used for time-ordered scheduled server events (knockdown recovery, zero-HP expiration).
+	 *
+	 * Complexity:
+	 * - Push (SiftUp): O(log n).
+	 * - Pop (SiftDown): O(log n).
+	 * - Top: O(1).
+	 * - Space: O(n).
 	 */
 	template <typename T, typename Comparator = TMinHeapComparator<T>>
 	class TCustomPriorityQueue

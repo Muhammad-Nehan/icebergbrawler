@@ -331,7 +331,11 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	UCustomNetSubsystem* Net = GetGameInstance() ? GetGameInstance()->GetSubsystem<UCustomNetSubsystem>() : nullptr;
+	if (!CachedNet.IsValid() && GetGameInstance() != nullptr)
+	{
+		CachedNet = GetGameInstance()->GetSubsystem<UCustomNetSubsystem>();
+	}
+	UCustomNetSubsystem* Net = CachedNet.Get();
 	if (Net != nullptr && Net->IsConnected())
 	{
 		if (bIsLocalPlayer && !bEliminated)
@@ -368,7 +372,11 @@ void AAnimalBrawlerCharacter::Tick(float DeltaTime)
 	// Billboard remote player nameplates toward the local camera so text never renders mirrored/backwards
 	if (!bIsLocalPlayer && !bEliminated && NameplateText != nullptr && NameplateText->IsVisible() && GetWorld() != nullptr)
 	{
-		if (APlayerController* LocalPC = UGameplayStatics::GetPlayerController(GetWorld(), 0))
+		if (!CachedLocalPC.IsValid())
+		{
+			CachedLocalPC = UGameplayStatics::GetPlayerController(GetWorld(), 0);
+		}
+		if (APlayerController* LocalPC = CachedLocalPC.Get())
 		{
 			if (LocalPC->PlayerCameraManager != nullptr)
 			{

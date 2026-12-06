@@ -1,12 +1,16 @@
 #pragma once
 
-#include "NetTypes.h"
-#include "../DSA/CustomDynamicArray.h"
+#include "../Packets/NetTypes.h"
+#include "../../DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
 #include <cstdint>
 #include <cstring>
 
 namespace IceBrawlerNet
 {
+	/**
+	 * Binary packet serializer producing contiguous byte frames [FPacketHeader][Payload].
+	 * Uses IceBrawlerDSA::TCustomDynamicArray rather than std::vector for zero STL overhead.
+	 */
 	class FPacketSerializer
 	{
 	public:
@@ -70,6 +74,9 @@ namespace IceBrawlerNet
 		}
 	};
 
+	/**
+	 * Binary packet deserializer validating magic signature, frame bounds, and typed struct sizes.
+	 */
 	class FPacketDeserializer
 	{
 	public:

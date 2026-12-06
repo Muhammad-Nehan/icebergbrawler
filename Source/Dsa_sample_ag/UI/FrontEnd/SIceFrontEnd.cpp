@@ -1,7 +1,15 @@
 #include "UI/FrontEnd/SIceFrontEnd.h"
+#include "Containers/Ticker.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#if WITH_EDITOR
+#include "Editor/EditorEngine.h"
+#include "PlayInEditorDataTypes.h"
+#include "Slate/SceneViewport.h"
+#include "Widgets/SViewport.h"
+#endif
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -522,10 +530,117 @@ void SIceFrontEnd::BeginStartSolo()
 
 void SIceFrontEnd::TriggerQuitGame()
 {
-	if (PC != nullptr)
+	// Disconnect only this client's session cleanly before closing its window/process.
+	if (Net != nullptr)
 	{
-		UKismetSystemLibrary::QuitGame(PC->GetWorld(), PC, EQuitPreference::Quit, false);
+		Net->DisconnectFromServer();
 	}
+
+	if (PC == nullptr)
+	{
+		return;
+	}
+
+	UWorld* TargetWorld = PC->GetWorld();
+	if (TargetWorld == nullptr)
+	{
+		return;
+	}
+
+#if WITH_EDITOR
+	// When multiple PIE windows share one editor process, UKismetSystemLibrary::QuitGame executes
+	// `quit` -> UEditorEngine::RequestEndPlayMap(), which terminates ALL running PIE clients at once.
+	// Tear down only this client's PIE context when more than one PIE client is running.
+	if (TargetWorld->WorldType == EWorldType::PIE && GEditor != nullptr)
+	{
+		int32 ActivePieCount = 0;
+		for (const FWorldContext& Ctx : GEditor->GetWorldContexts())
+		{
+			if (Ctx.WorldType == EWorldType::PIE && Ctx.World() != nullptr)
+			{
+				++ActivePieCount;
+			}
+		}
+
+		if (ActivePieCount > 1)
+		{
+			TWeakObjectPtr<UWorld> WeakWorld(TargetWorld);
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld](float) -> bool
+			{
+				if (GEditor == nullptr || GEditor->PlayWorld == nullptr || GEditor->ShouldEndPlayMap())
+				{
+					return false;
+				}
+
+				UWorld* W = WeakWorld.Get();
+				FWorldContext* TargetCtx = (W != nullptr) ? GEditor->GetWorldContextFromWorld(W) : nullptr;
+				if (TargetCtx == nullptr || TargetCtx->WorldType != EWorldType::PIE)
+				{
+					return false;
+				}
+
+				int32 RemainingPieCount = 0;
+				for (const FWorldContext& Ctx : GEditor->GetWorldContexts())
+				{
+					if (Ctx.WorldType == EWorldType::PIE && Ctx.World() != nullptr)
+					{
+						++RemainingPieCount;
+					}
+				}
+				if (RemainingPieCount <= 1)
+				{
+					GEditor->RequestEndPlayMap();
+					return false;
+				}
+
+				// Unhook close delegates on this single PIE viewport/window so closing it doesn't trigger RequestEndPlayMap().
+				if (TargetCtx->GameViewport != nullptr)
+				{
+					TargetCtx->GameViewport->OnCloseRequested().RemoveAll(GEditor);
+					TargetCtx->GameViewport->OnGameViewportInputKey().Unbind();
+				}
+				if (FSlatePlayInEditorInfo* TargetSlate = GEditor->SlatePlayInEditorMap.Find(TargetCtx->ContextHandle))
+				{
+					if (TSharedPtr<SWindow> PieWin = TargetSlate->SlatePlayInEditorWindow.Pin())
+					{
+						PieWin->SetRequestDestroyWindowOverride(FRequestDestroyWindowOverride());
+					}
+				}
+
+				GEditor->GameViewport = TargetCtx->GameViewport;
+				GEditor->TeardownPlaySession(*TargetCtx);
+				GEditor->ShutdownWorldNetDriver(W);
+				GEditor->DestroyWorldContext(W);
+
+				// Point GEditor's active PlayWorld/GameViewport and Slate's registered viewport at a surviving PIE client.
+				for (const FWorldContext& Ctx : GEditor->GetWorldContexts())
+				{
+					if (Ctx.WorldType == EWorldType::PIE && Ctx.World() != nullptr && Ctx.GameViewport != nullptr)
+					{
+						GEditor->PlayWorld = Ctx.World();
+						GEditor->GameViewport = Ctx.GameViewport;
+						if (FSlatePlayInEditorInfo* SurvSlate = GEditor->SlatePlayInEditorMap.Find(Ctx.ContextHandle))
+						{
+							if (SurvSlate->SlatePlayInEditorWindowViewport.IsValid())
+							{
+								if (TSharedPtr<SViewport> SurvViewport = SurvSlate->SlatePlayInEditorWindowViewport->GetViewportWidget().Pin())
+								{
+									FSlateApplication::Get().RegisterGameViewport(SurvViewport.ToSharedRef());
+								}
+							}
+						}
+						break;
+					}
+				}
+
+				return false;
+			}));
+			return;
+		}
+	}
+#endif
+
+	UKismetSystemLibrary::QuitGame(TargetWorld, PC, EQuitPreference::Quit, false);
 }
 
 void SIceFrontEnd::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
@@ -542,10 +657,14 @@ void SIceFrontEnd::Tick(const FGeometry& AllottedGeometry, const double InCurren
 		|| CurrentScreen == EFrontEndScreen::Settings
 		|| CurrentScreen == EFrontEndScreen::Controls
 		|| CurrentScreen == EFrontEndScreen::Credits);
-	SubScrimAlpha = FMath::FInterpTo(SubScrimAlpha, bIsSubScreen ? 0.45f : 0.0f, Dt, 10.0f);
-	if (SubScreenScrim.IsValid())
+	const float TargetScrimAlpha = bIsSubScreen ? 0.45f : 0.0f;
+	if (!FMath::IsNearlyEqual(SubScrimAlpha, TargetScrimAlpha, 0.0005f))
 	{
-		SubScreenScrim->SetRenderOpacity(SubScrimAlpha);
+		SubScrimAlpha = FMath::FInterpTo(SubScrimAlpha, TargetScrimAlpha, Dt, 10.0f);
+		if (SubScreenScrim.IsValid())
+		{
+			SubScreenScrim->SetRenderOpacity(SubScrimAlpha);
+		}
 	}
 
 	ExecutePendingActionIfReady();

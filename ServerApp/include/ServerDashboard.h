@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ServerNetwork.h"
-#include "GameSimulation.h"
+#include "MatchManager.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -14,7 +14,7 @@ namespace IceBrawlerServer
 	{
 	public:
 		bool Create(HINSTANCE Instance);
-		void UpdateAndRender(const FServerNetwork& Net, const FGameSimulation& Sim);
+		void UpdateAndRender(const FServerNetwork& Net, const FMatchManager& Manager);
 		bool PumpMessages();
 		void Destroy();
 

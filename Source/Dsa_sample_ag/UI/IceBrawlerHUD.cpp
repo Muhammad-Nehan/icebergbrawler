@@ -790,15 +790,21 @@ private:
 							.Text_Lambda([this]() -> FText
 							{
 								if (Net == nullptr) return FText::GetEmpty();
+								FString PhaseLabel;
 								switch (Net->GetCurrentPhase())
 								{
-								case EGameMatchPhase::Matchmaking:  return FText::FromString(TEXT("MATCHMAKING"));
-								case EGameMatchPhase::Lobby:        return FText::FromString(TEXT("FIGHTER LOBBY   —   PREVIEW & LOCK YOUR CONTENDER"));
-								case EGameMatchPhase::RoundResults: return FText::FromString(FString::Printf(TEXT("ROUND %d RESULTS"), Net->GetCurrentRound()));
-								case EGameMatchPhase::FinalResults: return FText::FromString(TEXT("CHAMPIONSHIP PODIUM"));
-								case EGameMatchPhase::MatchFailed:  return FText::FromString(TEXT("MATCH HALTED"));
+								case EGameMatchPhase::Matchmaking:  PhaseLabel = TEXT("MATCHMAKING"); break;
+								case EGameMatchPhase::Lobby:        PhaseLabel = TEXT("FIGHTER LOBBY   —   PREVIEW & LOCK YOUR CONTENDER"); break;
+								case EGameMatchPhase::RoundResults: PhaseLabel = FString::Printf(TEXT("ROUND %d RESULTS"), Net->GetCurrentRound()); break;
+								case EGameMatchPhase::FinalResults: PhaseLabel = TEXT("CHAMPIONSHIP PODIUM"); break;
+								case EGameMatchPhase::MatchFailed:  PhaseLabel = TEXT("MATCH HALTED"); break;
 								default:                            return FText::GetEmpty();
 								}
+								if (!Net->IsSoloPractice() && Net->GetCurrentMatchId() > 0)
+								{
+									return FText::FromString(FString::Printf(TEXT("MATCH #%d   —   %s"), Net->GetCurrentMatchId(), *PhaseLabel));
+								}
+								return FText::FromString(PhaseLabel);
 							})
 							.ColorAndOpacity(IceBrawlerUI::Palette::FrostIvory)
 						]

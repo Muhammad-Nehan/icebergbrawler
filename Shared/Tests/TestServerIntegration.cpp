@@ -1,6 +1,7 @@
 #include "../../ServerApp/include/ServerNetwork.h"
 #include "../../ServerApp/include/GameSimulation.h"
-#include "../Net/PacketSerializer.h"
+#include "../../ServerApp/include/MatchManager.h"
+#include "../../Source/CN/Serialization/PacketSerializer.h"
 
 #include <cassert>
 #include <cmath>
@@ -31,6 +32,9 @@ struct FTestClient
 	uint8_t LastAckLocked = 0;
 	bool bSawFinalUdp = false;
 	uint8_t LastUdpPhase = 0;
+	uint32_t LastUdpMatchId = 0;
+	FWorldSnapshotPayload LastUdpSnap{};
+	bool bSawWrongMatchUdp = false;
 	bool bSawConnectReject = false;
 	char RejectReason[128]{};
 };
@@ -163,10 +167,34 @@ static void DrainClientUdp(FTestClient& C)
 		if (FPacketDeserializer::ExtractPayload(UdpBuf, static_cast<size_t>(N), H, Snap) &&
 			static_cast<EMessageType>(H.MessageType) == EMessageType::UdpWorldSnapshot)
 		{
+			if (C.bSawLastLobbyState && C.LastLobbyState.MatchId != 0 && Snap.MatchId != C.LastLobbyState.MatchId)
+			{
+				C.bSawWrongMatchUdp = true;
+			}
+			C.LastUdpMatchId = Snap.MatchId;
+			C.LastUdpSnap = Snap;
 			C.LastUdpPhase = Snap.MatchPhase;
 			if (Snap.MatchPhase == static_cast<uint8_t>(EMatchPhase::FinalResults))
 			{
 				C.bSawFinalUdp = true;
+			}
+		}
+	}
+}
+
+static void StepManager(FServerNetwork& Net, FMatchManager& Manager, double& Time, int Ticks, FTestClient* Clients = nullptr, int NumClients = 0)
+{
+	for (int t = 0; t < Ticks; ++t)
+	{
+		Time += 1.0 / 60.0;
+		Net.PollNetwork(Time);
+		Manager.Tick(1.0f / 60.0f, Time);
+		if (Clients != nullptr)
+		{
+			for (int i = 0; i < NumClients; ++i)
+			{
+				DrainClientTcp(Clients[i]);
+				DrainClientUdp(Clients[i]);
 			}
 		}
 	}
@@ -616,6 +644,309 @@ int main()
 		SoloNetB.Stop();
 	}
 
-	std::printf("All 3+ Player Matchmaking, Open-Iceberg Physics, 3-Round Victory & Solo tests PASSED!\n");
+	// =========================================================================
+	// TEST 5: Multi-Match Manager (Concurrent Matches, Full Isolation, 5-Match Cap & Reclamation)
+	// =========================================================================
+	{
+		FServerNetwork MultiNet;
+		assert(MultiNet.Start(17785, 17786));
+		FMatchManager Manager(MultiNet);
+		double MT = 0.0;
+
+		// 1) Group 1 (3 players) joins and enters Lobby for Match #1
+		FTestClient G1[3]{};
+		assert(ConnectTestClient(G1[0], 17785, 17786, "Alpha"));
+		assert(ConnectTestClient(G1[1], 17785, 17786, "Bravo"));
+		assert(ConnectTestClient(G1[2], 17785, 17786, "Charlie"));
+		StepManager(MultiNet, Manager, MT, 15, G1, 3);
+		assert(Manager.GetActiveMatchCount() == 1);
+		for (int i = 0; i < 3; ++i)
+		{
+			assert(G1[i].bSawLastLobbyState);
+			assert(G1[i].LastLobbyState.MatchId == 1);
+			assert(G1[i].LastLobbyState.PlayerCount == 3);
+		}
+
+		// Duplicate name inside the SAME open match must still be rejected
+		{
+			FTestClient DupSameMatch{};
+			assert(ConnectTestClient(DupSameMatch, 17785, 17786, "Alpha"));
+			StepManager(MultiNet, Manager, MT, 10, &DupSameMatch, 1);
+			assert(DupSameMatch.bSawConnectReject);
+			assert(std::strstr(DupSameMatch.RejectReason, "already in use") != nullptr);
+			CloseTestClient(DupSameMatch);
+		}
+
+		// Advance 61s so Group 1 enters Lobby #1 (no longer accepting new LAN applicants)
+		StepManager(MultiNet, Manager, MT, 61 * 60, G1, 3);
+		const FGameSimulation* Sim1 = Manager.GetMatchById(1);
+		assert(Sim1 != nullptr && Sim1->GetMatchPhase() == EMatchPhase::Lobby);
+
+		// 2) Group 2 (3 players, even reusing names "Alpha"/"Bravo"/"Charlie") joins WHILE Match #1 is in Lobby -> gets Match #2!
+		FTestClient G2[3]{};
+		assert(ConnectTestClient(G2[0], 17785, 17786, "Alpha"));
+		assert(ConnectTestClient(G2[1], 17785, 17786, "Delta"));
+		assert(ConnectTestClient(G2[2], 17785, 17786, "Echo"));
+		StepManager(MultiNet, Manager, MT, 15, G1, 3);
+		for (int i = 0; i < 3; ++i)
+		{
+			DrainClientTcp(G2[i]);
+			DrainClientUdp(G2[i]);
+			assert(!G2[i].bSawConnectReject);
+			assert(G2[i].bSawLastLobbyState);
+			assert(G2[i].LastLobbyState.MatchId == 2);
+			assert(G2[i].LastLobbyState.PlayerCount == 3);
+		}
+		assert(Manager.GetActiveMatchCount() == 2);
+
+		// Lock characters in Match #1 (PolarBear, GrizzlyBear, ArcticWolf) and start Match #1
+		uint8_t L1[2] = { static_cast<uint8_t>(EAnimalType::PolarBear), 1 };
+		uint8_t L2[2] = { static_cast<uint8_t>(EAnimalType::GrizzlyBear), 1 };
+		uint8_t L3[2] = { static_cast<uint8_t>(EAnimalType::ArcticWolf), 1 };
+		SendTcpMsg(G1[0], EMessageType::TcpSelectCharacterReq, L1, 2);
+		SendTcpMsg(G1[1], EMessageType::TcpSelectCharacterReq, L2, 2);
+		SendTcpMsg(G1[2], EMessageType::TcpSelectCharacterReq, L3, 2);
+		for (int t = 0; t < 15; ++t)
+		{
+			StepManager(MultiNet, Manager, MT, 1, G1, 3);
+			for (int i = 0; i < 3; ++i) { DrainClientTcp(G2[i]); DrainClientUdp(G2[i]); }
+		}
+		SendTcpMsg(G1[0], EMessageType::TcpForceStart);
+		StepManager(MultiNet, Manager, MT, 10, G1, 3);
+		assert(Sim1->GetMatchPhase() == EMatchPhase::Playing);
+
+		// Advance Group 2 into Lobby #2, lock PolarBear AGAIN (independent per match!), and start Match #2
+		for (int t = 0; t < 61 * 60; ++t)
+		{
+			StepManager(MultiNet, Manager, MT, 1, G1, 3);
+			for (int i = 0; i < 3; ++i) { DrainClientTcp(G2[i]); DrainClientUdp(G2[i]); }
+		}
+		const FGameSimulation* Sim2 = Manager.GetMatchById(2);
+		assert(Sim2 != nullptr && Sim2->GetMatchPhase() == EMatchPhase::Lobby);
+		SendTcpMsg(G2[0], EMessageType::TcpSelectCharacterReq, L1, 2); // PolarBear again in Match #2!
+		SendTcpMsg(G2[1], EMessageType::TcpSelectCharacterReq, L2, 2);
+		SendTcpMsg(G2[2], EMessageType::TcpSelectCharacterReq, L3, 2);
+		for (int t = 0; t < 15; ++t)
+		{
+			StepManager(MultiNet, Manager, MT, 1, G1, 3);
+			for (int i = 0; i < 3; ++i) { DrainClientTcp(G2[i]); DrainClientUdp(G2[i]); }
+		}
+		assert(G2[0].bSawSelectAck && G2[0].LastAckAccepted == 1);
+		SendTcpMsg(G2[0], EMessageType::TcpForceStart);
+		for (int t = 0; t < 10; ++t)
+		{
+			StepManager(MultiNet, Manager, MT, 1, G1, 3);
+			for (int i = 0; i < 3; ++i) { DrainClientTcp(G2[i]); DrainClientUdp(G2[i]); }
+		}
+		assert(Sim2->GetMatchPhase() == EMatchPhase::Playing);
+
+		// Verify UDP & combat isolation: eliminate G1[1] and G1[2] in Match #1 while G2[0..2] stand idle in Match #2
+		FServerPlayer* M1_A = MultiNet.FindPlayer(G1[0].PlayerId);
+		FServerPlayer* M1_B = MultiNet.FindPlayer(G1[1].PlayerId);
+		FServerPlayer* M1_C = MultiNet.FindPlayer(G1[2].PlayerId);
+		FServerPlayer* M2_A = MultiNet.FindPlayer(G2[0].PlayerId);
+		FServerPlayer* M2_B = MultiNet.FindPlayer(G2[1].PlayerId);
+		FServerPlayer* M2_C = MultiNet.FindPlayer(G2[2].PlayerId);
+		assert(M1_A && M1_B && M1_C && M2_A && M2_B && M2_C);
+		assert(M1_A->MatchId == 1 && M2_A->MatchId == 2);
+
+		// Position M1_A and M2_A at identical coordinates; M1_A punches shouldn't touch M2_A, and M1_B/C run off edge
+		M1_A->PosX = 0.0f; M1_A->PosY = 0.0f; M1_A->PosZ = 92.0f; M1_A->YawDeg = 0.0f;
+		M2_A->PosX = 80.0f; M2_A->PosY = 0.0f; M2_A->PosZ = 92.0f;
+		M1_B->PosX = 1260.0f; M1_B->PosY = 0.0f; M1_B->PosZ = 92.0f;
+		M1_C->PosX = -1260.0f; M1_C->PosY = 0.0f; M1_C->PosZ = 92.0f;
+
+		for (int t = 0; t < 180 && Sim1->GetMatchPhase() == EMatchPhase::Playing; ++t)
+		{
+			FClientInputPayload PunchIn{};
+			PunchIn.Buttons = BTN_Punch;
+			SendUdpInput(G1[0], PunchIn, MT);
+
+			FClientInputPayload East{}; East.MoveForward = 1.0f; East.ControlYawDeg = 0.0f; East.Buttons = BTN_Sprint;
+			SendUdpInput(G1[1], East, MT);
+			FClientInputPayload West{}; West.MoveForward = 1.0f; West.ControlYawDeg = 180.0f; West.Buttons = BTN_Sprint;
+			SendUdpInput(G1[2], West, MT);
+
+			FClientInputPayload IdleIn{};
+			SendUdpInput(G2[0], IdleIn, MT);
+			SendUdpInput(G2[1], IdleIn, MT);
+			SendUdpInput(G2[2], IdleIn, MT);
+
+			StepManager(MultiNet, Manager, MT, 1, G1, 3);
+			for (int i = 0; i < 3; ++i) { DrainClientTcp(G2[i]); DrainClientUdp(G2[i]); }
+		}
+		// Match #1 transitioned to RoundResults while Match #2 remains untouched in Playing at 100 HP!
+		assert(Sim1->GetMatchPhase() == EMatchPhase::RoundResults);
+		assert(Sim2->GetMatchPhase() == EMatchPhase::Playing);
+		assert(M2_A->Health == 100 && M2_B->Health == 100 && M2_C->Health == 100);
+		assert(!M2_A->IsEliminated && !M2_B->IsEliminated && !M2_C->IsEliminated);
+		for (int i = 0; i < 3; ++i)
+		{
+			assert(!G1[i].bSawWrongMatchUdp && G1[i].LastUdpMatchId == 1 && G1[i].LastUdpSnap.PlayerCount == 3);
+			assert(!G2[i].bSawWrongMatchUdp && G2[i].LastUdpMatchId == 2 && G2[i].LastUdpSnap.PlayerCount == 3);
+			// Verify QuickSort kept snapshot Players[] strictly ascending by PlayerId for O(log n) client Binary Search
+			for (uint8_t k = 1; k < G1[i].LastUdpSnap.PlayerCount; ++k)
+			{
+				assert(G1[i].LastUdpSnap.Players[k - 1].PlayerId < G1[i].LastUdpSnap.Players[k].PlayerId);
+			}
+			for (uint8_t k = 1; k < G2[i].LastUdpSnap.PlayerCount; ++k)
+			{
+				assert(G2[i].LastUdpSnap.Players[k - 1].PlayerId < G2[i].LastUdpSnap.Players[k].PlayerId);
+			}
+		}
+
+		// 3) Fill remaining 3 match slots (Matches #3, #4, #5) -> 5/5 concurrent matches active
+		FTestClient G3[3]{}, G4[3]{}, G5[3]{};
+		auto StartGroupMatch = [&](FTestClient G[3], uint32_t ExpectedMatchId)
+		{
+			assert(ConnectTestClient(G[0], 17785, 17786, "P1"));
+			assert(ConnectTestClient(G[1], 17785, 17786, "P2"));
+			assert(ConnectTestClient(G[2], 17785, 17786, "P3"));
+			for (int t = 0; t < 15; ++t)
+			{
+				StepManager(MultiNet, Manager, MT, 1, G, 3);
+			}
+			for (int i = 0; i < 3; ++i)
+			{
+				assert(!G[i].bSawConnectReject);
+				assert(G[i].LastLobbyState.MatchId == ExpectedMatchId);
+			}
+			StepManager(MultiNet, Manager, MT, 61 * 60, G, 3);
+			const FGameSimulation* Sim = Manager.GetMatchById(ExpectedMatchId);
+			assert(Sim != nullptr && Sim->GetMatchPhase() == EMatchPhase::Lobby);
+		};
+		StartGroupMatch(G3, 3);
+		StartGroupMatch(G4, 4);
+		StartGroupMatch(G5, 5);
+		assert(Manager.GetActiveMatchCount() == 5);
+
+		// 4) 6th concurrent match attempt MUST receive explicit server capacity rejection without disrupting existing matches
+		{
+			FTestClient OverflowClient{};
+			assert(ConnectTestClient(OverflowClient, 17785, 17786, "OverflowUser"));
+			StepManager(MultiNet, Manager, MT, 10, &OverflowClient, 1);
+			assert(OverflowClient.bSawConnectReject);
+			assert(std::strstr(OverflowClient.RejectReason, "maximum capacity") != nullptr);
+			CloseTestClient(OverflowClient);
+			assert(Manager.GetActiveMatchCount() == 5);
+			assert(Sim2->GetMatchPhase() == EMatchPhase::Playing);
+		}
+
+		// 5) Disconnect all players in Match #1 -> slot reclaimed -> new Match #6 accepted cleanly!
+		for (int i = 0; i < 3; ++i) CloseTestClient(G1[i]);
+		StepManager(MultiNet, Manager, MT, 5);
+		assert(Manager.GetActiveMatchCount() == 4);
+
+		FTestClient Match6Player{};
+		assert(ConnectTestClient(Match6Player, 17785, 17786, "FreshJoiner"));
+		StepManager(MultiNet, Manager, MT, 15, &Match6Player, 1);
+		assert(!Match6Player.bSawConnectReject);
+		assert(Match6Player.bSawLastLobbyState && Match6Player.LastLobbyState.MatchId == 6);
+		assert(Manager.GetActiveMatchCount() == 5);
+
+		CloseTestClient(Match6Player);
+		for (int i = 0; i < 3; ++i)
+		{
+			CloseTestClient(G2[i]);
+			CloseTestClient(G3[i]);
+			CloseTestClient(G4[i]);
+			CloseTestClient(G5[i]);
+		}
+		StepManager(MultiNet, Manager, MT, 5);
+		assert(Manager.GetActiveMatchCount() == 0);
+		MultiNet.Stop();
+	}
+
+	// =========================================================================
+	// TEST 6: Graceful Single-Client TcpDisconnect Leaves Match & Other Matches Running
+	// =========================================================================
+	{
+		FServerNetwork Net6;
+		assert(Net6.Start(17787, 17788));
+		FMatchManager Mgr6(Net6);
+		double T6 = 0.0;
+
+		// Match #1: 4 players
+		FTestClient M1[4]{};
+		assert(ConnectTestClient(M1[0], 17787, 17788, "One"));
+		assert(ConnectTestClient(M1[1], 17787, 17788, "Two"));
+		assert(ConnectTestClient(M1[2], 17787, 17788, "Three"));
+		assert(ConnectTestClient(M1[3], 17787, 17788, "Four"));
+		StepManager(Net6, Mgr6, T6, 15, M1, 4);
+		StepManager(Net6, Mgr6, T6, 61 * 60, M1, 4);
+
+		// Lock & start Match #1
+		uint8_t Animals1[4] = {
+			static_cast<uint8_t>(EAnimalType::PolarBear),
+			static_cast<uint8_t>(EAnimalType::GrizzlyBear),
+			static_cast<uint8_t>(EAnimalType::ArcticWolf),
+			static_cast<uint8_t>(EAnimalType::ArcticFox)
+		};
+		for (int i = 0; i < 4; ++i)
+		{
+			uint8_t Req[2] = { Animals1[i], 1 };
+			SendTcpMsg(M1[i], EMessageType::TcpSelectCharacterReq, Req, 2);
+		}
+		StepManager(Net6, Mgr6, T6, 15, M1, 4);
+		SendTcpMsg(M1[0], EMessageType::TcpForceStart);
+		StepManager(Net6, Mgr6, T6, 10, M1, 4);
+		assert(Mgr6.GetMatchById(1) != nullptr && Mgr6.GetMatchById(1)->GetMatchPhase() == EMatchPhase::Playing);
+
+		// Match #2: 3 players
+		FTestClient M2[3]{};
+		assert(ConnectTestClient(M2[0], 17787, 17788, "A1"));
+		assert(ConnectTestClient(M2[1], 17787, 17788, "A2"));
+		assert(ConnectTestClient(M2[2], 17787, 17788, "A3"));
+		StepManager(Net6, Mgr6, T6, 15, M2, 3);
+		StepManager(Net6, Mgr6, T6, 61 * 60, M2, 3);
+		for (int i = 0; i < 3; ++i)
+		{
+			uint8_t Req[2] = { static_cast<uint8_t>(i + 1), 1 };
+			SendTcpMsg(M2[i], EMessageType::TcpSelectCharacterReq, Req, 2);
+		}
+		StepManager(Net6, Mgr6, T6, 15, M2, 3);
+		SendTcpMsg(M2[0], EMessageType::TcpForceStart);
+		StepManager(Net6, Mgr6, T6, 10, M2, 3);
+		assert(Mgr6.GetMatchById(2) != nullptr && Mgr6.GetMatchById(2)->GetMatchPhase() == EMatchPhase::Playing);
+
+		// Register UDP addresses on Match #1 & Match #2 just like real UE clients sending 60Hz input
+		{
+			FClientInputPayload Idle{};
+			for (int i = 0; i < 4; ++i) SendUdpInput(M1[i], Idle, T6);
+			for (int i = 0; i < 3; ++i) SendUdpInput(M2[i], Idle, T6);
+			StepManager(Net6, Mgr6, T6, 5, M1, 4);
+			for (int i = 0; i < 3; ++i) { DrainClientTcp(M2[i]); DrainClientUdp(M2[i]); }
+		}
+
+		// One player in Match #1 sends explicit TcpDisconnect & exits
+		const uint32_t ExitedId = M1[3].PlayerId;
+		SendTcpMsg(M1[3], EMessageType::TcpDisconnect);
+		CloseTestClient(M1[3]);
+		StepManager(Net6, Mgr6, T6, 15, M1, 3);
+		for (int i = 0; i < 3; ++i) { DrainClientTcp(M2[i]); DrainClientUdp(M2[i]); }
+
+		assert(Net6.IsRunning());
+		assert(Net6.FindPlayer(ExitedId) == nullptr);
+		assert(Net6.GetPlayerList().Size() == 6);
+		assert(Mgr6.GetActiveMatchCount() == 2);
+		assert(Mgr6.GetMatchById(1)->GetMatchPhase() == EMatchPhase::Playing);
+		assert(Mgr6.GetMatchById(1)->GetPlayerCount() == 3);
+		assert(Mgr6.GetMatchById(2)->GetMatchPhase() == EMatchPhase::Playing);
+		assert(Mgr6.GetMatchById(2)->GetPlayerCount() == 3);
+		for (int i = 0; i < 3; ++i)
+		{
+			assert(M1[i].LastUdpSnap.PlayerCount == 3);
+			assert(M2[i].LastUdpSnap.PlayerCount == 3);
+		}
+
+		for (int i = 0; i < 3; ++i)
+		{
+			CloseTestClient(M1[i]);
+			CloseTestClient(M2[i]);
+		}
+		Net6.Stop();
+	}
+
+	std::printf("All 3+ Player Matchmaking, Open-Iceberg Physics, 3-Round Victory, Solo & Multi-Match tests PASSED!\n");
 	return 0;
 }

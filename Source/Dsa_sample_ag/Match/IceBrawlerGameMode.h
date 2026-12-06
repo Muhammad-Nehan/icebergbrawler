@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
-#include "DSA/CustomHashMap.h"
+#include "DSA/DataStructures/HashTable/CustomHashMap.h"
 #include "Networking/CustomNetSubsystem.h"
 #include "IceBrawlerGameMode.generated.h"
 

@@ -121,6 +121,12 @@ private:
 	UPROPERTY()
 	TWeakObjectPtr<AIcebergArenaActor> CachedArena;
 
+	UPROPERTY()
+	TWeakObjectPtr<class UCustomNetSubsystem> CachedNet;
+
+	UPROPERTY()
+	TWeakObjectPtr<APlayerController> CachedLocalPC;
+
 	FVector TargetServerPos = FVector::ZeroVector;
 	FVector CurrentServerVel = FVector::ZeroVector;
 	FVector PrevServerPos = FVector::ZeroVector;

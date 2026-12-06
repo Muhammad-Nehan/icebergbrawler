@@ -1,6 +1,7 @@
 #pragma once
 
-#include "../../Shared/Net/NetTypes.h"
+#include "../../Source/CN/Packets/NetTypes.h"
+#include "../../Source/CN/ClientServer/ProtocolContract.h"
 #include <cstdint>
 
 namespace IceBrawlerServer
@@ -17,7 +18,7 @@ namespace IceBrawlerServer
 
 	struct FServerPhysicsConfig
 	{
-		float TickRateHz = 60.0f;
+		float TickRateHz = static_cast<float>(IceBrawlerNet::SERVER_TICK_RATE_HZ);
 
 		// Movement & Ice Physics (UE units: cm/s)
 		float WalkMaxSpeed = 480.0f;

@@ -1,10 +1,11 @@
 #pragma once
 
 #include "ServerPlayer.h"
-#include "../../Shared/DSA/CustomHashMap.h"
-#include "../../Shared/DSA/CustomDoublyLinkedList.h"
-#include "../../Shared/DSA/CustomQueue.h"
-#include "../../Shared/Net/PacketSerializer.h"
+#include "../../Source/DSA/DataStructures/HashTable/CustomHashMap.h"
+#include "../../Source/DSA/DataStructures/LinkedList/CustomDoublyLinkedList.h"
+#include "../../Source/DSA/DataStructures/Queue/CustomQueue.h"
+#include "../../Source/CN/Serialization/PacketSerializer.h"
+#include "../../Source/CN/Monitoring/NetworkMonitor.h"
 
 namespace IceBrawlerServer
 {
@@ -32,13 +33,30 @@ namespace IceBrawlerServer
 		bool SendTcpToPlayer(uint32_t PlayerId, IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length);
 		void BroadcastTcp(IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length);
 		void BroadcastUdpSnapshot(const IceBrawlerNet::FWorldSnapshotPayload& Snapshot);
+		void BroadcastTcpToMatch(uint32_t MatchId, IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length);
+		void BroadcastUdpSnapshotToMatch(uint32_t MatchId, const IceBrawlerNet::FWorldSnapshotPayload& Snapshot);
 
 		void DisconnectPlayer(uint32_t PlayerId);
+
+		template <typename Func>
+		void ForEachPlayerInMatch(uint32_t MatchId, Func&& Callback) const
+		{
+			ActivePlayers.ForEach([&](FServerPlayer* Player)
+			{
+				if (Player != nullptr && Player->MatchId == MatchId)
+				{
+					Callback(Player);
+				}
+			});
+		}
+
+		int GetPlayerCountInMatch(uint32_t MatchId) const;
+		int GetValidatedPlayerCountInMatch(uint32_t MatchId) const;
 
 		IceBrawlerDSA::TCustomDoublyLinkedList<FServerPlayer*>& GetPlayerList() { return ActivePlayers; }
 		const IceBrawlerDSA::TCustomDoublyLinkedList<FServerPlayer*>& GetPlayerList() const { return ActivePlayers; }
 		FServerPlayer* FindPlayer(uint32_t PlayerId);
-		const IceBrawlerNet::FNetworkStats& GetStats() const { return Stats; }
+		const IceBrawlerNet::FNetworkStats& GetStats() const { return Monitor.GetStats(); }
 		const char* GetLocalIpString() const { return LocalIp; }
 		uint16_t GetTcpPort() const { return BoundTcpPort; }
 		uint16_t GetUdpPort() const { return BoundUdpPort; }
@@ -67,7 +85,9 @@ namespace IceBrawlerServer
 		IceBrawlerDSA::TCustomHashMap<uint32_t, FServerPlayer*> PlayerMap;
 		IceBrawlerDSA::TCustomDoublyLinkedList<FServerPlayer*> ActivePlayers;
 		IceBrawlerDSA::TCustomQueue<FIncomingNetEvent> EventQueue;
+		IceBrawlerDSA::TCustomDynamicArray<uint8_t> ReusableTcpSendBuf;
+		IceBrawlerDSA::TCustomDynamicArray<uint8_t> ReusableUdpSendBuf;
 
-		IceBrawlerNet::FNetworkStats Stats{};
+		IceBrawlerNet::FNetworkMonitor Monitor;
 	};
 }

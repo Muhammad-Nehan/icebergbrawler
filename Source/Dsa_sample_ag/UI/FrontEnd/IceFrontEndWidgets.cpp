@@ -5,7 +5,6 @@
 #include "Styling/SlateBrush.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
-#include "Widgets/Layout/SBackgroundBlur.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -71,27 +70,21 @@ namespace
 
 		void Construct(const FArguments& InArgs)
 		{
+			FLinearColor FrostedFill = IceBrawlerUI::Palette::GlassFill;
+			FrostedFill.A = FMath::Max(FrostedFill.A, 0.90f);
 			PanelBrush = FSlateRoundedBoxBrush(
-				IceBrawlerUI::Palette::GlassFill,
+				FrostedFill,
 				18.0f,
 				IceBrawlerUI::Palette::IceEdge,
 				1.2f);
 
 			ChildSlot
 			[
-				SNew(SBackgroundBlur)
-				.BlurStrength(4.5f)
-				.BlurRadius(8)
-				.CornerRadius(FVector4(18.0f, 18.0f, 18.0f, 18.0f))
-				.bApplyAlphaToBlur(true)
-				.Padding(0.0f)
+				SNew(SBorder)
+				.BorderImage(&PanelBrush)
+				.Padding(InArgs._Padding)
 				[
-					SNew(SBorder)
-					.BorderImage(&PanelBrush)
-					.Padding(InArgs._Padding)
-					[
-						InArgs._Content.Widget
-					]
+					InArgs._Content.Widget
 				]
 			];
 		}
@@ -125,17 +118,21 @@ int32 SIceGradient::OnPaint(
 	if (Stops.Num() >= 2)
 	{
 		const FVector2f LocalSize = AllottedGeometry.GetLocalSize();
-		TArray<FSlateGradientStop> ScaledStops = Stops;
-		for (FSlateGradientStop& Stop : ScaledStops)
+		if (!LocalSize.Equals(CachedGradientSize, 0.5f) || CachedScaledStops.Num() != Stops.Num())
 		{
-			Stop.Position.X *= LocalSize.X;
-			Stop.Position.Y *= LocalSize.Y;
+			CachedGradientSize = LocalSize;
+			CachedScaledStops = Stops;
+			for (FSlateGradientStop& Stop : CachedScaledStops)
+			{
+				Stop.Position.X *= LocalSize.X;
+				Stop.Position.Y *= LocalSize.Y;
+			}
 		}
 		FSlateDrawElement::MakeGradient(
 			OutDrawElements,
 			LayerId,
 			AllottedGeometry.ToPaintGeometry(),
-			ScaledStops,
+			CachedScaledStops,
 			Orientation,
 			ESlateDrawEffect::None,
 			CornerRadius);
@@ -183,6 +180,10 @@ void SIceSnowfall::EnsureInitialized(const FVector2D& Bounds)
 
 void SIceSnowfall::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
+	if (!GetVisibility().IsVisible())
+	{
+		return;
+	}
 	const FVector2D Bounds = AllottedGeometry.GetLocalSize();
 	EnsureInitialized(Bounds);
 	if (!bInitializedFlakes || Bounds.X < 10.0 || Bounds.Y < 10.0)
@@ -607,7 +608,16 @@ void SIceMenuButton::Tick(const FGeometry& AllottedGeometry, const double InCurr
 {
 	const bool bSelected = IsSelectedAttr.Get(false);
 	const bool bHot = bHoveredLocal || bSelected;
-	HoverAlpha = FMath::FInterpTo(HoverAlpha, bHot ? 1.0f : 0.0f, FMath::Min(InDeltaTime, 0.05f), 18.0f);
+	const float TargetAlpha = bHot ? 1.0f : 0.0f;
+	const float NewHover = FMath::FInterpTo(HoverAlpha, TargetAlpha, FMath::Min(InDeltaTime, 0.05f), 18.0f);
+	const bool bPressed = ButtonWidget.IsValid() && ButtonWidget->IsPressed();
+	if (bVisualsInitialized && bPressed == bLastPressed && FMath::IsNearlyEqual(NewHover, HoverAlpha, 0.0005f) && FMath::IsNearlyEqual(NewHover, TargetAlpha, 0.0005f))
+	{
+		return;
+	}
+	HoverAlpha = NewHover;
+	bLastPressed = bPressed;
+	bVisualsInitialized = true;
 
 	const FLinearColor BaseFill = (Style == EStyle::Ghost)
 		? FLinearColor(0.015f, 0.038f, 0.082f, 0.42f)
@@ -641,7 +651,6 @@ void SIceMenuButton::Tick(const FGeometry& AllottedGeometry, const double InCurr
 		LabelBlock->SetColorAndOpacity(FSlateColor(TextCol));
 	}
 
-	const bool bPressed = ButtonWidget.IsValid() && ButtonWidget->IsPressed();
 	const float Scale = bPressed ? 0.97f : FMath::Lerp(1.0f, 1.025f, HoverAlpha);
 	SetRenderTransform(FSlateRenderTransform(FScale2D(Scale, Scale)));
 }
@@ -906,7 +915,16 @@ void SIceModeCard::Construct(const FArguments& InArgs)
 void SIceModeCard::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
 	const bool bHot = bHoveredLocal || IsSelectedAttr.Get(false);
-	HoverAlpha = FMath::FInterpTo(HoverAlpha, bHot ? 1.0f : 0.0f, FMath::Min(InDeltaTime, 0.05f), 12.0f);
+	const float TargetAlpha = bHot ? 1.0f : 0.0f;
+	const float NewHover = FMath::FInterpTo(HoverAlpha, TargetAlpha, FMath::Min(InDeltaTime, 0.05f), 12.0f);
+	const bool bPressed = CardButton.IsValid() && CardButton->IsPressed();
+	if (bVisualsInitialized && bPressed == bLastPressed && FMath::IsNearlyEqual(NewHover, HoverAlpha, 0.0005f) && FMath::IsNearlyEqual(NewHover, TargetAlpha, 0.0005f))
+	{
+		return;
+	}
+	HoverAlpha = NewHover;
+	bLastPressed = bPressed;
+	bVisualsInitialized = true;
 
 	CardBgBrush.TintColor = FSlateColor(FMath::Lerp(IceBrawlerUI::Palette::GlassFill, IceBrawlerUI::Palette::GlassFillHot, HoverAlpha * 0.65f));
 	CardBgBrush.OutlineSettings.Color = FSlateColor(FMath::Lerp(IceBrawlerUI::Palette::IceEdge, IceBrawlerUI::Palette::PolarBrass, HoverAlpha));
@@ -916,7 +934,6 @@ void SIceModeCard::Tick(const FGeometry& AllottedGeometry, const double InCurren
 	GlowBrush.OutlineSettings.Color = FSlateColor(GlowTint);
 
 	const float LiftY = -8.0f * HoverAlpha;
-	const bool bPressed = CardButton.IsValid() && CardButton->IsPressed();
 	const float Scale = bPressed ? 0.985f : FMath::Lerp(1.0f, 1.03f, HoverAlpha);
 	SetRenderTransform(FSlateRenderTransform(FScale2D(Scale, Scale), FVector2D(0.0f, LiftY)));
 }
@@ -1017,7 +1034,14 @@ void SIceToggle::Construct(const FArguments& InArgs)
 void SIceToggle::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
 	const bool bOn = IsOnAttr.Get(true);
-	KnobT = FMath::FInterpTo(KnobT, bOn ? 1.0f : 0.0f, FMath::Min(InDeltaTime, 0.05f), 14.0f);
+	const float TargetT = bOn ? 1.0f : 0.0f;
+	const float NewKnobT = FMath::FInterpTo(KnobT, TargetT, FMath::Min(InDeltaTime, 0.05f), 14.0f);
+	if (bVisualsInitialized && FMath::IsNearlyEqual(NewKnobT, KnobT, 0.0005f) && FMath::IsNearlyEqual(NewKnobT, TargetT, 0.0005f))
+	{
+		return;
+	}
+	KnobT = NewKnobT;
+	bVisualsInitialized = true;
 
 	const FLinearColor OffFill(0.055f, 0.095f, 0.165f, 0.95f);
 	TrackBrush.TintColor = FSlateColor(FMath::Lerp(OffFill, IceBrawlerUI::Palette::ToggleOn, KnobT));
