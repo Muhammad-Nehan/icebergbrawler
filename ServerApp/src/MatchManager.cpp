@@ -1,6 +1,6 @@
 #include "../include/MatchManager.h"
 #include "../../Source/CN/ClientServer/ProtocolContract.h"
-#include "../../Source/DSA/DataStructures/LinkedList/CustomSinglyLinkedList.h"
+#include "../../Source/DSA/DataStructures/LinkedList/SinglyLinkedList.h"
 #include <cstdio>
 #include <cstring>
 
@@ -172,7 +172,7 @@ namespace IceBrawlerServer
 
 	void FMatchManager::CleanupStaleUnassignedConnections(double CurrentTimeSec)
 	{
-		IceBrawlerDSA::TCustomSinglyLinkedList<uint32_t> StaleIds;
+		IceBrawlerDSA::SinglyLinkedList<uint32_t> StaleIds;
 		Network.GetPlayerList().ForEach([&](FServerPlayer* P)
 		{
 			if (P != nullptr && P->MatchId == 0 && (CurrentTimeSec - P->ConnectedTimeSec) > IceBrawlerNet::HANDSHAKE_TIMEOUT_SEC)

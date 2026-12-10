@@ -18,7 +18,7 @@ int main()
 	In.ControlYawDeg = 135.25f;
 	In.Buttons = BTN_Sprint | BTN_Jump;
 
-	IceBrawlerDSA::TCustomDynamicArray<uint8_t> Bytes;
+	IceBrawlerDSA::DynamicArray<uint8_t> Bytes;
 	assert(FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, 42, 7, 123456, In, Bytes));
 	assert(Bytes.Size() == sizeof(FPacketHeader) + sizeof(FClientInputPayload));
 
@@ -47,7 +47,7 @@ int main()
 	SnapIn.Players[0].Stamina = 14;
 	SnapIn.Players[0].IsExhausted = 1;
 
-	IceBrawlerDSA::TCustomDynamicArray<uint8_t> SnapBytes;
+	IceBrawlerDSA::DynamicArray<uint8_t> SnapBytes;
 	assert(FPacketSerializer::SerializeStruct(EMessageType::UdpWorldSnapshot, 0, 99, 654321, SnapIn, SnapBytes));
 	FPacketHeader SnapHdr{};
 	FWorldSnapshotPayload SnapOut{};
@@ -61,7 +61,7 @@ int main()
 	LobbyIn.MatchId = 5;
 	LobbyIn.MatchPhase = static_cast<uint8_t>(EMatchPhase::Matchmaking);
 	LobbyIn.PlayerCount = 2;
-	IceBrawlerDSA::TCustomDynamicArray<uint8_t> LobbyBytes;
+	IceBrawlerDSA::DynamicArray<uint8_t> LobbyBytes;
 	assert(FPacketSerializer::SerializeStruct(EMessageType::TcpMatchmakingState, 0, 1, 100, LobbyIn, LobbyBytes));
 	FPacketHeader LobbyHdr{};
 	FLobbyStatePayload LobbyOut{};
@@ -72,7 +72,7 @@ int main()
 	// TcpStreamFramer: partial reads + coalesced frames + invalid magic recovery
 	{
 		FTcpStreamFramer Framer;
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> Pkt1, Pkt2;
+		IceBrawlerDSA::DynamicArray<uint8_t> Pkt1, Pkt2;
 		assert(FPacketSerializer::SerializeStruct(EMessageType::UdpWorldSnapshot, 7, 1, 10, SnapIn, Pkt1));
 		assert(FPacketSerializer::SerializeStruct(EMessageType::TcpLobbyState, 8, 2, 20, LobbyIn, Pkt2));
 
@@ -82,8 +82,8 @@ int main()
 
 		// Feed partial chunk, then rest in 5-byte chunks
 		FPacketHeader Hdr{};
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> OutPay;
-		std::vector<IceBrawlerDSA::TCustomDynamicArray<uint8_t>> PoppedPayloads;
+		IceBrawlerDSA::DynamicArray<uint8_t> OutPay;
+		std::vector<IceBrawlerDSA::DynamicArray<uint8_t>> PoppedPayloads;
 		std::vector<FPacketHeader> PoppedHeaders;
 		for (size_t Offset = 0; Offset < Coalesced.size(); Offset += 5)
 		{

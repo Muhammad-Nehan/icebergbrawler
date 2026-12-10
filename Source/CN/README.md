@@ -1,6 +1,6 @@
 # Computer Networks (CN) Module — Iceberg Brawler
 
-This directory contains the modular C++17 networking layer (`namespace IceBrawlerNet`) shared directly between the **authoritative dedicated server** (`ServerApp/IcebergServer.exe`) and the **Unreal Engine 5.3 client** (`Source/Dsa_sample_ag/Networking/CustomNetSubsystem.cpp`), built directly on **WinSock2** (`ws2_32.lib`) without Unreal's built-in replication.
+This directory contains the modular C++17 networking layer (`namespace IceBrawlerNet`) shared directly between the **authoritative dedicated server** (`ServerApp/IcebergServer.exe`) and the **Unreal Engine 5.3 client** (`Source/Semester_Project/Networking/CustomNetSubsystem.cpp`), built directly on **WinSock2** (`ws2_32.lib`) without Unreal's built-in replication.
 
 ---
 
@@ -30,7 +30,7 @@ This directory contains the modular C++17 networking layer (`namespace IceBrawle
 | **`UDP/`** | `UdpSequenceTracker.h` | `FUdpSequenceTracker`: rejects stale/duplicate/out-of-order UDP datagrams (`Seq <= LastAcceptedSeq`) and computes packet drop gaps (`Seq - LastAcceptedSeq - 1`). |
 | **`UDP/`** | `UdpSocketUtils.h` | WinSock2 UDP helpers (`CreateBoundNonBlockingSocket`, `SendDatagram`, `ReceiveDatagram`, and `DiscoverLanServer` using loopback + `INADDR_BROADCAST` `UdpLanDiscoverReq`/`Ack`). |
 | **`ClientServer/`** | `ProtocolContract.h` | Shared protocol timing and authority contract (`60 Hz` fixed tick, `35 ms` interpolation delay, `5.0 s` unassigned TCP handshake timeout, `1.0 s` ping interval, server-authoritative combat & elimination rules). |
-| **`MatchManagement/`** | `MatchRouter.h` | `TMatchRouter` (using `IceBrawlerDSA::TCustomHashMap`) and `FMatchSlotSummary`: routes incoming TCP/UDP packets to the player's assigned `MatchId` in $O(1)$ average time, enforcing up to **5 concurrent isolated LAN matches** per server. |
+| **`MatchManagement/`** | `MatchRouter.h` | `TMatchRouter` (using `IceBrawlerDSA::HashMap`) and `FMatchSlotSummary`: routes incoming TCP/UDP packets to the player's assigned `MatchId` in $O(1)$ average time, enforcing up to **5 concurrent isolated LAN matches** per server. |
 | **`Monitoring/`** | `NetworkMonitor.h` | `FLatencyTracker` (16-sample circular queue sliding RTT window) and `FNetworkMonitor` (sent/received packets & bytes, dropped packets, out-of-order, and invalid stream counters). |
 
 ---

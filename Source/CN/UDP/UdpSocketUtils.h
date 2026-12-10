@@ -130,7 +130,7 @@ namespace IceBrawlerNet
 			int Broadcast = 1;
 			setsockopt(DiscSock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&Broadcast), sizeof(Broadcast));
 
-			IceBrawlerDSA::TCustomDynamicArray<uint8_t> ReqBuf;
+			IceBrawlerDSA::DynamicArray<uint8_t> ReqBuf;
 			if (FPacketSerializer::Serialize(EMessageType::UdpLanDiscoverReq, 0, 1, TimestampMs, nullptr, 0, ReqBuf))
 			{
 				sockaddr_in LocalAddr{};

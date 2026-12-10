@@ -58,7 +58,7 @@ static bool ConnectTestClient(FTestClient& C, uint16_t TcpPort, uint16_t UdpPort
 	C.ServerUdp = Addr;
 	C.ServerUdp.sin_port = htons(UdpPort);
 
-	IceBrawlerDSA::TCustomDynamicArray<uint8_t> Buf;
+	IceBrawlerDSA::DynamicArray<uint8_t> Buf;
 	FPacketSerializer::Serialize(EMessageType::TcpConnectReq, 0, C.TcpSeq++, 0, Name, static_cast<uint16_t>(std::strlen(Name)), Buf);
 	send(C.Tcp, reinterpret_cast<const char*>(Buf.RawData()), static_cast<int>(Buf.Size()), 0);
 	return true;
@@ -74,14 +74,14 @@ static void CloseTestClient(FTestClient& C)
 
 static void SendTcpMsg(FTestClient& C, EMessageType Type, const void* Payload = nullptr, uint16_t Len = 0)
 {
-	IceBrawlerDSA::TCustomDynamicArray<uint8_t> Buf;
+	IceBrawlerDSA::DynamicArray<uint8_t> Buf;
 	FPacketSerializer::Serialize(Type, C.PlayerId, C.TcpSeq++, 0, Payload, Len, Buf);
 	send(C.Tcp, reinterpret_cast<const char*>(Buf.RawData()), static_cast<int>(Buf.Size()), 0);
 }
 
 static void SendUdpInput(FTestClient& C, const FClientInputPayload& In, double TimeSec)
 {
-	IceBrawlerDSA::TCustomDynamicArray<uint8_t> Buf;
+	IceBrawlerDSA::DynamicArray<uint8_t> Buf;
 	FPacketSerializer::SerializeStruct(EMessageType::UdpClientInput, C.PlayerId, C.UdpSeq++, static_cast<uint32_t>(TimeSec * 1000.0), In, Buf);
 	sendto(C.Udp, reinterpret_cast<const char*>(Buf.RawData()), static_cast<int>(Buf.Size()), 0,
 		reinterpret_cast<sockaddr*>(&C.ServerUdp), sizeof(C.ServerUdp));
@@ -239,7 +239,7 @@ int main()
 			DiscAddr.sin_port = htons(17772);
 			inet_pton(AF_INET, "127.0.0.1", &DiscAddr.sin_addr);
 
-			IceBrawlerDSA::TCustomDynamicArray<uint8_t> ReqBuf;
+			IceBrawlerDSA::DynamicArray<uint8_t> ReqBuf;
 			FPacketSerializer::Serialize(EMessageType::UdpLanDiscoverReq, 0, 1, 0, nullptr, 0, ReqBuf);
 			sendto(DiscUdp, reinterpret_cast<const char*>(ReqBuf.RawData()), static_cast<int>(ReqBuf.Size()), 0,
 				reinterpret_cast<sockaddr*>(&DiscAddr), sizeof(DiscAddr));
@@ -605,7 +605,7 @@ int main()
 			AddrA.sin_family = AF_INET;
 			AddrA.sin_port = htons(17782);
 			inet_pton(AF_INET, "127.0.0.1", &AddrA.sin_addr);
-			IceBrawlerDSA::TCustomDynamicArray<uint8_t> Req;
+			IceBrawlerDSA::DynamicArray<uint8_t> Req;
 			FPacketSerializer::Serialize(EMessageType::UdpLanDiscoverReq, 0, 1, 0, nullptr, 0, Req);
 			sendto(Probe, reinterpret_cast<const char*>(Req.RawData()), static_cast<int>(Req.Size()), 0,
 				reinterpret_cast<sockaddr*>(&AddrA), sizeof(AddrA));

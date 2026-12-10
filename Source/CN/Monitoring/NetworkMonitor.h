@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Packets/NetTypes.h"
-#include "../../DSA/DataStructures/CircularQueue/CustomCircularQueue.h"
+#include "../../DSA/DataStructures/CircularQueue/CircularQueue.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -49,7 +49,7 @@ namespace IceBrawlerNet
 		}
 
 	private:
-		IceBrawlerDSA::TCustomCircularQueue<float, WINDOW_SIZE> Samples;
+		IceBrawlerDSA::CircularQueue<float, WINDOW_SIZE> Samples;
 		float CachedAverageMs = 0.0f;
 	};
 

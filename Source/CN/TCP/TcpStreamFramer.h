@@ -2,7 +2,7 @@
 
 #include "../Packets/NetTypes.h"
 #include "../ClientServer/ProtocolContract.h"
-#include "../../DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
+#include "../../DSA/DataStructures/DynamicArray/DynamicArray.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -13,7 +13,7 @@ namespace IceBrawlerNet
 	 * Length-prefixed TCP byte-stream framer.
 	 *
 	 * Because TCP is an unframed byte stream (partial reads and coalesced packets can arrive in a
-	 * single recv() call), FTcpStreamFramer buffers incoming chunks in TCustomDynamicArray and extracts
+	 * single recv() call), FTcpStreamFramer buffers incoming chunks in DynamicArray and extracts
 	 * complete [FPacketHeader][Payload] frames using RemovePrefix() in O(n) single pass.
 	 */
 	class FTcpStreamFramer
@@ -40,7 +40,7 @@ namespace IceBrawlerNet
 
 		EFramePopResult TryPopPacket(
 			FPacketHeader& OutHeader,
-			IceBrawlerDSA::TCustomDynamicArray<uint8_t>& OutPayload)
+			IceBrawlerDSA::DynamicArray<uint8_t>& OutPayload)
 		{
 			OutPayload.Clear();
 			if (Buffer.Size() < sizeof(FPacketHeader))
@@ -86,6 +86,6 @@ namespace IceBrawlerNet
 		}
 
 	private:
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> Buffer;
+		IceBrawlerDSA::DynamicArray<uint8_t> Buffer;
 	};
 }

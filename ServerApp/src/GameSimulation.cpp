@@ -1,5 +1,5 @@
 #include "../include/GameSimulation.h"
-#include "../../Source/DSA/Algorithms/Sorting/CustomSort.h"
+#include "../../Source/DSA/Algorithms/Sorting/Sort.h"
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1074,7 +1074,7 @@ namespace IceBrawlerServer
 		uint8_t RawDamage,
 		bool bDefending,
 		const FServerPhysicsConfig& Config,
-		IceBrawlerDSA::TCustomPriorityQueue<FScheduledEvent>& ScheduledEvents,
+		IceBrawlerDSA::BinaryHeap<FScheduledEvent>& ScheduledEvents,
 		double CurrentTimeSec)
 	{
 		const uint8_t Dmg = bDefending
@@ -1099,7 +1099,7 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::ResolvePlayerCollisions(double CurrentTimeSec)
 	{
-		IceBrawlerDSA::TCustomDynamicArray<FServerPlayer*> List;
+		IceBrawlerDSA::DynamicArray<FServerPlayer*> List;
 		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr && !P->IsEliminated)
@@ -1454,7 +1454,7 @@ namespace IceBrawlerServer
 
 	void FGameSimulation::EndRound(double CurrentTimeSec)
 	{
-		IceBrawlerDSA::TCustomDynamicArray<FServerPlayer*> Ranked;
+		IceBrawlerDSA::DynamicArray<FServerPlayer*> Ranked;
 		Network.ForEachPlayerInMatch(MatchId, [&](FServerPlayer* P)
 		{
 			if (P != nullptr)
@@ -1463,8 +1463,8 @@ namespace IceBrawlerServer
 			}
 		});
 
-		// Rank players for this round using Custom MergeSort
-		IceBrawlerDSA::FCustomSort::MergeSort(Ranked, [](const FServerPlayer* A, const FServerPlayer* B)
+		// Rank players for this round using MergeSort
+		IceBrawlerDSA::Sort::MergeSort(Ranked, [](const FServerPlayer* A, const FServerPlayer* B)
 		{
 			if (A->IsEliminated != B->IsEliminated)
 			{
@@ -1528,7 +1528,7 @@ namespace IceBrawlerServer
 				Round3Pts[i] = RoundPayload.Entries[i].PointsAwarded;
 			}
 
-			IceBrawlerDSA::FCustomSort::MergeSort(Ranked, [](const FServerPlayer* A, const FServerPlayer* B)
+			IceBrawlerDSA::Sort::MergeSort(Ranked, [](const FServerPlayer* A, const FServerPlayer* B)
 			{
 				if (A->TotalScore != B->TotalScore) return A->TotalScore > B->TotalScore;
 				if (A->FirstPlaces != B->FirstPlaces) return A->FirstPlaces > B->FirstPlaces;
@@ -1671,10 +1671,10 @@ namespace IceBrawlerServer
 		});
 		Snap.PlayerCount = Idx;
 		Snap.ActivePlayers = Active;
-		// Sort snapshot entries ascending by PlayerId in-place via custom QuickSort so clients can lookup in O(log n)
+		// Sort snapshot entries ascending by PlayerId in-place via QuickSort so clients can lookup in O(log n)
 		if (Snap.PlayerCount > 1)
 		{
-			IceBrawlerDSA::FCustomSort::QuickSort(
+			IceBrawlerDSA::Sort::QuickSort(
 				Snap.Players,
 				static_cast<size_t>(Snap.PlayerCount),
 				[](const IceBrawlerNet::FPlayerSnapshot& A, const IceBrawlerNet::FPlayerSnapshot& B)

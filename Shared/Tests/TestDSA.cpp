@@ -1,12 +1,12 @@
-#include "../../Source/DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
-#include "../../Source/DSA/DataStructures/HashTable/CustomHashMap.h"
-#include "../../Source/DSA/DataStructures/Queue/CustomQueue.h"
-#include "../../Source/DSA/DataStructures/CircularQueue/CustomCircularQueue.h"
-#include "../../Source/DSA/DataStructures/LinkedList/CustomSinglyLinkedList.h"
-#include "../../Source/DSA/DataStructures/LinkedList/CustomDoublyLinkedList.h"
-#include "../../Source/DSA/DataStructures/PriorityQueue/CustomPriorityQueue.h"
-#include "../../Source/DSA/Algorithms/Sorting/CustomSort.h"
-#include "../../Source/DSA/Algorithms/Searching/CustomSearch.h"
+#include "../../Source/DSA/DataStructures/DynamicArray/DynamicArray.h"
+#include "../../Source/DSA/DataStructures/HashTable/HashMap.h"
+#include "../../Source/DSA/DataStructures/Queue/Queue.h"
+#include "../../Source/DSA/DataStructures/CircularQueue/CircularQueue.h"
+#include "../../Source/DSA/DataStructures/LinkedList/SinglyLinkedList.h"
+#include "../../Source/DSA/DataStructures/LinkedList/DoublyLinkedList.h"
+#include "../../Source/DSA/DataStructures/BinaryHeap/BinaryHeap.h"
+#include "../../Source/DSA/Algorithms/Sorting/Sort.h"
+#include "../../Source/DSA/Algorithms/Searching/Search.h"
 
 #include <cassert>
 #include <cstdio>
@@ -15,7 +15,7 @@ using namespace IceBrawlerDSA;
 
 static void TestDynamicArray()
 {
-	TCustomDynamicArray<int> Arr(2);
+	DynamicArray<int> Arr(2);
 	assert(Arr.IsEmpty());
 	for (int i = 0; i < 20; ++i)
 	{
@@ -45,7 +45,7 @@ static void TestDynamicArray()
 
 static void TestHashMap()
 {
-	TCustomHashMap<uint32_t, int> Map(4);
+	HashMap<uint32_t, int> Map(4);
 	for (uint32_t i = 1; i <= 50; ++i)
 	{
 		assert(Map.Insert(i, static_cast<int>(i * 100)));
@@ -71,7 +71,7 @@ static void TestHashMap()
 
 static void TestQueueAndCircularQueue()
 {
-	TCustomQueue<int> Q;
+	Queue<int> Q;
 	assert(Q.IsEmpty());
 	Q.Enqueue(1);
 	Q.Enqueue(2);
@@ -84,7 +84,7 @@ static void TestQueueAndCircularQueue()
 	assert(Q.Dequeue(Out) && Out == 3);
 	assert(!Q.Dequeue(Out));
 
-	TCustomCircularQueue<int, 4> CQ;
+	CircularQueue<int, 4> CQ;
 	assert(CQ.Enqueue(10));
 	assert(CQ.Enqueue(20));
 	assert(CQ.Enqueue(30));
@@ -100,7 +100,7 @@ static void TestQueueAndCircularQueue()
 
 static void TestDoublyLinkedList()
 {
-	TCustomDoublyLinkedList<int> List;
+	DoublyLinkedList<int> List;
 	List.PushBack(2);
 	List.PushBack(3);
 	List.PushFront(1);
@@ -116,7 +116,7 @@ static void TestDoublyLinkedList()
 	assert(List.GetTail()->Data == 3);
 }
 
-static void TestPriorityQueue()
+static void TestBinaryHeap()
 {
 	struct FEvent
 	{
@@ -125,7 +125,7 @@ static void TestPriorityQueue()
 		bool operator<(const FEvent& Other) const { return TriggerTime < Other.TriggerTime; }
 	};
 
-	TCustomPriorityQueue<FEvent> PQ;
+	BinaryHeap<FEvent> PQ;
 	PQ.Push({5.0, 1});
 	PQ.Push({1.5, 2});
 	PQ.Push({3.0, 3});
@@ -148,14 +148,14 @@ static void TestMergeSortLeaderboard()
 		int FirstPlaces;
 	};
 
-	TCustomDynamicArray<FScoreEntry> Entries;
+	DynamicArray<FScoreEntry> Entries;
 	Entries.PushBack({1, 200, 1});
 	Entries.PushBack({2, 260, 2});
 	Entries.PushBack({3, 200, 2});
 	Entries.PushBack({4, 140, 0});
 	Entries.PushBack({5, 260, 1});
 
-	FCustomSort::MergeSort(Entries, [](const FScoreEntry& A, const FScoreEntry& B)
+	Sort::MergeSort(Entries, [](const FScoreEntry& A, const FScoreEntry& B)
 	{
 		if (A.TotalPoints != B.TotalPoints)
 		{
@@ -177,7 +177,7 @@ static void TestMergeSortLeaderboard()
 
 static void TestSinglyLinkedList()
 {
-	TCustomSinglyLinkedList<int> List;
+	SinglyLinkedList<int> List;
 	assert(List.IsEmpty());
 	List.PushBack(20);
 	List.PushBack(30);
@@ -198,47 +198,47 @@ static void TestSinglyLinkedList()
 
 static void TestQuickSortAndBinarySearch()
 {
-	TCustomDynamicArray<int> EmptyArr;
-	FCustomSort::QuickSort(EmptyArr, [](int A, int B) { return A < B; });
-	assert(FCustomSearch::BinarySearch(EmptyArr.RawData(), EmptyArr.Size(), 5) == -1);
+	DynamicArray<int> EmptyArr;
+	Sort::QuickSort(EmptyArr, [](int A, int B) { return A < B; });
+	assert(Search::BinarySearch(EmptyArr.RawData(), EmptyArr.Size(), 5) == -1);
 
 	int Single = 42;
-	FCustomSort::QuickSort(&Single, 1, [](int A, int B) { return A < B; });
-	assert(FCustomSearch::BinarySearch(&Single, 1, 42) == 0);
-	assert(FCustomSearch::BinarySearch(&Single, 1, 99) == -1);
+	Sort::QuickSort(&Single, 1, [](int A, int B) { return A < B; });
+	assert(Search::BinarySearch(&Single, 1, 42) == 0);
+	assert(Search::BinarySearch(&Single, 1, 99) == -1);
 
 	int Pair[2] = { 9, 3 };
-	FCustomSort::QuickSort(Pair, 2, [](int A, int B) { return A < B; });
+	Sort::QuickSort(Pair, 2, [](int A, int B) { return A < B; });
 	assert(Pair[0] == 3 && Pair[1] == 9);
 
 	int Trio[3] = { 30, 10, 20 };
-	FCustomSort::QuickSort(Trio, 3, [](int A, int B) { return A < B; });
+	Sort::QuickSort(Trio, 3, [](int A, int B) { return A < B; });
 	assert(Trio[0] == 10 && Trio[1] == 20 && Trio[2] == 30);
 
 	int Five[5] = { 5, 2, 4, 1, 3 };
-	FCustomSort::QuickSort(Five, 5, [](int A, int B) { return A < B; });
+	Sort::QuickSort(Five, 5, [](int A, int B) { return A < B; });
 	for (int i = 0; i < 5; ++i) assert(Five[i] == i + 1);
 
 	// Reverse-sorted + duplicates
 	int Arr[16] = { 90, 40, 70, 10, 40, 20, 80, 50, 30, 60, 10, 90, 5, 15, 25, 35 };
-	FCustomSort::QuickSort(Arr, 16, [](int A, int B) { return A < B; });
+	Sort::QuickSort(Arr, 16, [](int A, int B) { return A < B; });
 	for (int i = 1; i < 16; ++i)
 	{
 		assert(Arr[i - 1] <= Arr[i]);
 	}
 
-	assert(FCustomSearch::BinarySearch(Arr, 16, 5) == 0);
-	assert(FCustomSearch::BinarySearch(Arr, 16, 90) >= 14);
-	assert(FCustomSearch::BinarySearch(Arr, 16, 50) != -1);
-	assert(FCustomSearch::BinarySearch(Arr, 16, 55) == -1);
+	assert(Search::BinarySearch(Arr, 16, 5) == 0);
+	assert(Search::BinarySearch(Arr, 16, 90) >= 14);
+	assert(Search::BinarySearch(Arr, 16, 50) != -1);
+	assert(Search::BinarySearch(Arr, 16, 55) == -1);
 
 	// LowerBoundIndexed over monotonically increasing circular queue
-	TCustomCircularQueue<double, 8> Timestamps;
+	CircularQueue<double, 8> Timestamps;
 	Timestamps.OverwriteEnqueue(1.0);
 	Timestamps.OverwriteEnqueue(2.5);
 	Timestamps.OverwriteEnqueue(4.0);
 	Timestamps.OverwriteEnqueue(7.5);
-	const size_t LB = FCustomSearch::LowerBoundIndexed(
+	const size_t LB = Search::LowerBoundIndexed(
 		Timestamps.Size(),
 		[&](size_t Idx) { return *Timestamps.At(Idx); },
 		3.0);
@@ -252,9 +252,9 @@ int main()
 	TestQueueAndCircularQueue();
 	TestSinglyLinkedList();
 	TestDoublyLinkedList();
-	TestPriorityQueue();
+	TestBinaryHeap();
 	TestMergeSortLeaderboard();
 	TestQuickSortAndBinarySearch();
-	std::printf("All Custom DSA unit tests PASSED!\n");
+	std::printf("All DSA unit tests PASSED!\n");
 	return 0;
 }

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Packets/NetTypes.h"
-#include "../../DSA/DataStructures/HashTable/CustomHashMap.h"
+#include "../../DSA/DataStructures/HashTable/HashMap.h"
 #include <cstdint>
 
 namespace IceBrawlerNet
@@ -20,7 +20,7 @@ namespace IceBrawlerNet
 
 	/**
 	 * Match ID packet router mapping MatchId -> Match simulation instance in O(1) average time.
-	 * Uses IceBrawlerDSA::TCustomHashMap to ensure zero cross-match interference across concurrent lobbies.
+	 * Uses IceBrawlerDSA::HashMap to ensure zero cross-match interference across concurrent lobbies.
 	 */
 	template <typename TMatch>
 	class TMatchRouter
@@ -65,6 +65,6 @@ namespace IceBrawlerNet
 		}
 
 	private:
-		IceBrawlerDSA::TCustomHashMap<uint32_t, TMatch*> MatchMap;
+		IceBrawlerDSA::HashMap<uint32_t, TMatch*> MatchMap;
 	};
 }

@@ -1,7 +1,7 @@
 #include "../include/ServerNetwork.h"
 #include "../../Source/CN/TCP/TcpSocketUtils.h"
 #include "../../Source/CN/UDP/UdpSocketUtils.h"
-#include "../../Source/DSA/DataStructures/LinkedList/CustomSinglyLinkedList.h"
+#include "../../Source/DSA/DataStructures/LinkedList/SinglyLinkedList.h"
 #include <cstdio>
 #include <cstring>
 
@@ -157,7 +157,7 @@ namespace IceBrawlerServer
 
 	void FServerNetwork::ReadTcpClients(double CurrentTimeSec)
 	{
-		IceBrawlerDSA::TCustomSinglyLinkedList<uint32_t> ToDisconnect;
+		IceBrawlerDSA::SinglyLinkedList<uint32_t> ToDisconnect;
 
 		ActivePlayers.ForEach([&](FServerPlayer* Player)
 		{
@@ -246,7 +246,7 @@ namespace IceBrawlerServer
 			if (bAllowLanDiscovery &&
 				static_cast<IceBrawlerNet::EMessageType>(Header.MessageType) == IceBrawlerNet::EMessageType::UdpLanDiscoverReq)
 			{
-				IceBrawlerDSA::TCustomDynamicArray<uint8_t> AckBuf;
+				IceBrawlerDSA::DynamicArray<uint8_t> AckBuf;
 				if (IceBrawlerNet::FPacketSerializer::Serialize(
 						IceBrawlerNet::EMessageType::UdpLanDiscoverAck,
 						0,

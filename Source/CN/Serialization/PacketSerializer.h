@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Packets/NetTypes.h"
-#include "../../DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
+#include "../../DSA/DataStructures/DynamicArray/DynamicArray.h"
 #include <cstdint>
 #include <cstring>
 
@@ -9,7 +9,7 @@ namespace IceBrawlerNet
 {
 	/**
 	 * Binary packet serializer producing contiguous byte frames [FPacketHeader][Payload].
-	 * Uses IceBrawlerDSA::TCustomDynamicArray rather than std::vector for zero STL overhead.
+	 * Uses IceBrawlerDSA::DynamicArray rather than std::vector for zero STL overhead.
 	 */
 	class FPacketSerializer
 	{
@@ -21,7 +21,7 @@ namespace IceBrawlerNet
 			uint32_t TimestampMs,
 			const void* Payload,
 			uint16_t PayloadLength,
-			IceBrawlerDSA::TCustomDynamicArray<uint8_t>& OutBuffer)
+			IceBrawlerDSA::DynamicArray<uint8_t>& OutBuffer)
 		{
 			if (PayloadLength > 0 && Payload == nullptr)
 			{
@@ -61,7 +61,7 @@ namespace IceBrawlerNet
 			uint32_t Sequence,
 			uint32_t TimestampMs,
 			const T& StructData,
-			IceBrawlerDSA::TCustomDynamicArray<uint8_t>& OutBuffer)
+			IceBrawlerDSA::DynamicArray<uint8_t>& OutBuffer)
 		{
 			return Serialize(
 				Type,

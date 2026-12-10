@@ -24,3 +24,8 @@ Saved/*
 __pycache__/
 *.pyc
 
+# Local Project Reports (never commit or push)
+Iceberg_Brawler_DSA_Report.docx
+Iceberg_Brawler_CN_Report.docx
+~$*.docx
+

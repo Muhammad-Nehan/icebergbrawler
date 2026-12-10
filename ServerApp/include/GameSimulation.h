@@ -2,8 +2,8 @@
 
 #include "ServerConfig.h"
 #include "ServerNetwork.h"
-#include "../../Source/DSA/DataStructures/PriorityQueue/CustomPriorityQueue.h"
-#include "../../Source/DSA/DataStructures/DynamicArray/CustomDynamicArray.h"
+#include "../../Source/DSA/DataStructures/BinaryHeap/BinaryHeap.h"
+#include "../../Source/DSA/DataStructures/DynamicArray/DynamicArray.h"
 
 namespace IceBrawlerServer
 {
@@ -77,7 +77,7 @@ namespace IceBrawlerServer
 		FServerNetwork& Network;
 		uint32_t MatchId = 1;
 		FServerPhysicsConfig Config{};
-		IceBrawlerDSA::TCustomPriorityQueue<FScheduledEvent> ScheduledEvents;
+		IceBrawlerDSA::BinaryHeap<FScheduledEvent> ScheduledEvents;
 
 		IceBrawlerNet::EMatchPhase MatchPhase = IceBrawlerNet::EMatchPhase::Matchmaking;
 		uint8_t CurrentRound = 1;

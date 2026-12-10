@@ -1,9 +1,9 @@
 #pragma once
 
 #include "ServerPlayer.h"
-#include "../../Source/DSA/DataStructures/HashTable/CustomHashMap.h"
-#include "../../Source/DSA/DataStructures/LinkedList/CustomDoublyLinkedList.h"
-#include "../../Source/DSA/DataStructures/Queue/CustomQueue.h"
+#include "../../Source/DSA/DataStructures/HashTable/HashMap.h"
+#include "../../Source/DSA/DataStructures/LinkedList/DoublyLinkedList.h"
+#include "../../Source/DSA/DataStructures/Queue/Queue.h"
 #include "../../Source/CN/Serialization/PacketSerializer.h"
 #include "../../Source/CN/Monitoring/NetworkMonitor.h"
 
@@ -14,7 +14,7 @@ namespace IceBrawlerServer
 		bool IsTcp = true;
 		uint32_t PlayerId = 0;
 		IceBrawlerNet::FPacketHeader Header{};
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> RawPayload;
+		IceBrawlerDSA::DynamicArray<uint8_t> RawPayload;
 		sockaddr_in SenderUdpAddr{};
 	};
 
@@ -53,8 +53,8 @@ namespace IceBrawlerServer
 		int GetPlayerCountInMatch(uint32_t MatchId) const;
 		int GetValidatedPlayerCountInMatch(uint32_t MatchId) const;
 
-		IceBrawlerDSA::TCustomDoublyLinkedList<FServerPlayer*>& GetPlayerList() { return ActivePlayers; }
-		const IceBrawlerDSA::TCustomDoublyLinkedList<FServerPlayer*>& GetPlayerList() const { return ActivePlayers; }
+		IceBrawlerDSA::DoublyLinkedList<FServerPlayer*>& GetPlayerList() { return ActivePlayers; }
+		const IceBrawlerDSA::DoublyLinkedList<FServerPlayer*>& GetPlayerList() const { return ActivePlayers; }
 		FServerPlayer* FindPlayer(uint32_t PlayerId);
 		const IceBrawlerNet::FNetworkStats& GetStats() const { return Monitor.GetStats(); }
 		const char* GetLocalIpString() const { return LocalIp; }
@@ -82,11 +82,11 @@ namespace IceBrawlerServer
 		char LocalIp[64] = "127.0.0.1";
 
 		// Custom DSA containers (no STL)
-		IceBrawlerDSA::TCustomHashMap<uint32_t, FServerPlayer*> PlayerMap;
-		IceBrawlerDSA::TCustomDoublyLinkedList<FServerPlayer*> ActivePlayers;
-		IceBrawlerDSA::TCustomQueue<FIncomingNetEvent> EventQueue;
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> ReusableTcpSendBuf;
-		IceBrawlerDSA::TCustomDynamicArray<uint8_t> ReusableUdpSendBuf;
+		IceBrawlerDSA::HashMap<uint32_t, FServerPlayer*> PlayerMap;
+		IceBrawlerDSA::DoublyLinkedList<FServerPlayer*> ActivePlayers;
+		IceBrawlerDSA::Queue<FIncomingNetEvent> EventQueue;
+		IceBrawlerDSA::DynamicArray<uint8_t> ReusableTcpSendBuf;
+		IceBrawlerDSA::DynamicArray<uint8_t> ReusableUdpSendBuf;
 
 		IceBrawlerNet::FNetworkMonitor Monitor;
 	};
