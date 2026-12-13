@@ -111,7 +111,8 @@ namespace IceBrawlerServer
 		SetBkMode(MemDc, TRANSPARENT);
 		SelectObject(MemDc, TitleFont);
 		SetTextColor(MemDc, RGB(145, 220, 255));
-		TextOutA(MemDc, 20, 16, "ICEBERG BRAWLER - MULTI-MATCH DEDICATED SERVER", 48);
+		const char* Title = "ICEBERG BRAWLER - MULTI-MATCH DEDICATED SERVER";
+		TextOutA(MemDc, 20, 16, Title, static_cast<int>(std::strlen(Title)));
 
 		SelectObject(MemDc, MonoFont);
 		SetTextColor(MemDc, RGB(230, 244, 255));

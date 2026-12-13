@@ -96,6 +96,15 @@ namespace IceBrawlerServer
 				}
 			}
 		}
+
+		uint32_t DroppedMatchId = 0;
+		while (Network.PopDisconnectedMatch(DroppedMatchId))
+		{
+			if (FGameSimulation* Match = FindMatchById(DroppedMatchId))
+			{
+				Match->OnPlayerDisconnected();
+			}
+		}
 	}
 
 	void FMatchManager::HandleConnectRequest(FServerPlayer* Player, const FIncomingNetEvent& Ev, double CurrentTimeSec)

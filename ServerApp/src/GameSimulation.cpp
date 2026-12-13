@@ -135,7 +135,9 @@ namespace IceBrawlerServer
 			return;
 		}
 		if (MatchPhase == IceBrawlerNet::EMatchPhase::Matchmaking ||
-			MatchPhase == IceBrawlerNet::EMatchPhase::Lobby)
+			MatchPhase == IceBrawlerNet::EMatchPhase::Lobby ||
+			MatchPhase == IceBrawlerNet::EMatchPhase::Playing ||
+			MatchPhase == IceBrawlerNet::EMatchPhase::RoundResults)
 		{
 			BroadcastLobbyState();
 		}

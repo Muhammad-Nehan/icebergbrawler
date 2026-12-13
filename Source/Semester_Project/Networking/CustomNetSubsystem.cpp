@@ -157,7 +157,7 @@ bool UCustomNetSubsystem::ConnectToLanMatch(const FString& PlayerName)
 		return false;
 	}
 
-	const FString ServerIp = DiscoverLanServerIp(IceBrawlerNet::DEFAULT_UDP_PORT, 350);
+	const FString ServerIp = DiscoverLanServerIp(IceBrawlerNet::DEFAULT_UDP_PORT, 650);
 	if (!ConnectToServer(ServerIp, Trimmed, IceBrawlerNet::DEFAULT_TCP_PORT, IceBrawlerNet::DEFAULT_UDP_PORT))
 	{
 		LastErrorMessage = TEXT("No LAN server found. Make sure IcebergServer.exe is running on your LAN, or choose SOLO.");
@@ -299,7 +299,14 @@ void UCustomNetSubsystem::DisconnectFromServer()
 	LockedCharactersMask = 0;
 	LocalPlayerId = 0;
 	CurrentMatchId = 0;
+	CurrentRound = 1;
+	RemainingTimeSec = 0.0f;
+	ActivePlayerCount = 0;
 	CurrentPhase = EGameMatchPhase::Matchmaking;
+	CachedPlayers.Reset();
+	LatestWorldSnapshot = {};
+	SnapshotHistory.Clear();
+	LastSnapshotServerTick = 0;
 	TcpFramer.Clear();
 	UdpSnapshotTracker.Reset();
 	PlayerIdToCacheIndex.Clear();
@@ -535,6 +542,15 @@ void UCustomNetSubsystem::HandleTcpPacket(const IceBrawlerNet::FPacketHeader& He
 			LastErrorMessage = TEXT("Matchmaking failed: minimum 3 players are required to start a match.");
 		}
 
+		TMap<int32, FClientPlayerView> PreviousViews;
+		if (CurrentPhase == EGameMatchPhase::Playing || CurrentPhase == EGameMatchPhase::RoundResults)
+		{
+			for (const FClientPlayerView& Existing : CachedPlayers)
+			{
+				PreviousViews.Add(Existing.PlayerId, Existing);
+			}
+		}
+
 		CachedPlayers.Reset();
 		PlayerIdToCacheIndex.Clear();
 		for (uint8 i = 0; i < Lobby.PlayerCount && i < IceBrawlerNet::MAX_PLAYERS; ++i)
@@ -544,6 +560,16 @@ void UCustomNetSubsystem::HandleTcpPacket(const IceBrawlerNet::FPacketHeader& He
 			View.PlayerName = UTF8_TO_TCHAR(Lobby.Players[i].PlayerName);
 			View.Animal = static_cast<EAnimalChoice>(Lobby.Players[i].AnimalType);
 			View.bIsReady = (Lobby.Players[i].IsReady != 0);
+			if (const FClientPlayerView* Prev = PreviousViews.Find(View.PlayerId))
+			{
+				View.Health = Prev->Health;
+				View.Stamina = Prev->Stamina;
+				View.bIsExhausted = Prev->bIsExhausted;
+				View.TotalScore = Prev->TotalScore;
+				View.bIsEliminated = Prev->bIsEliminated;
+				View.Placement = Prev->Placement;
+				View.PointsAwarded = Prev->PointsAwarded;
+			}
 			const int32 AddedIdx = CachedPlayers.Add(View);
 			PlayerIdToCacheIndex.Insert(Lobby.Players[i].PlayerId, AddedIdx);
 		}

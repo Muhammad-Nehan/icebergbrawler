@@ -66,6 +66,7 @@ namespace IceBrawlerServer
 		ActivePlayers.Clear();
 		PlayerMap.Clear();
 		EventQueue.Clear();
+		DisconnectedMatchQueue.Clear();
 		Monitor.Reset();
 
 		IceBrawlerNet::TcpUtils::CloseSocketSafe(TcpListenSocket);
@@ -217,7 +218,13 @@ namespace IceBrawlerServer
 		uint32_t DiscId = 0;
 		while (ToDisconnect.PopFront(DiscId))
 		{
+			FServerPlayer* Dropped = FindPlayer(DiscId);
+			const uint32_t DroppedMatchId = (Dropped != nullptr) ? Dropped->MatchId : 0;
 			DisconnectPlayer(DiscId);
+			if (DroppedMatchId != 0)
+			{
+				DisconnectedMatchQueue.Enqueue(DroppedMatchId);
+			}
 		}
 	}
 
@@ -309,6 +316,11 @@ namespace IceBrawlerServer
 	bool FServerNetwork::PopEvent(FIncomingNetEvent& OutEvent)
 	{
 		return EventQueue.Dequeue(OutEvent);
+	}
+
+	bool FServerNetwork::PopDisconnectedMatch(uint32_t& OutMatchId)
+	{
+		return DisconnectedMatchQueue.Dequeue(OutMatchId);
 	}
 
 	FServerPlayer* FServerNetwork::FindPlayer(uint32_t PlayerId)

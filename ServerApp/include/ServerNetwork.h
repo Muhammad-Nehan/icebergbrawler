@@ -29,6 +29,7 @@ namespace IceBrawlerServer
 		void PollNetwork(double CurrentTimeSec);
 
 		bool PopEvent(FIncomingNetEvent& OutEvent);
+		bool PopDisconnectedMatch(uint32_t& OutMatchId);
 
 		bool SendTcpToPlayer(uint32_t PlayerId, IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length);
 		void BroadcastTcp(IceBrawlerNet::EMessageType Type, const void* Payload, uint16_t Length);
@@ -85,6 +86,7 @@ namespace IceBrawlerServer
 		IceBrawlerDSA::HashMap<uint32_t, FServerPlayer*> PlayerMap;
 		IceBrawlerDSA::DoublyLinkedList<FServerPlayer*> ActivePlayers;
 		IceBrawlerDSA::Queue<FIncomingNetEvent> EventQueue;
+		IceBrawlerDSA::Queue<uint32_t> DisconnectedMatchQueue;
 		IceBrawlerDSA::DynamicArray<uint8_t> ReusableTcpSendBuf;
 		IceBrawlerDSA::DynamicArray<uint8_t> ReusableUdpSendBuf;
 

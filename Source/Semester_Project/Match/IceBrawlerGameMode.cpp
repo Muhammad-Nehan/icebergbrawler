@@ -13,9 +13,13 @@
 
 static bool IsGameModeViewportActive(UWorld* World)
 {
-	if (World == nullptr || World->WorldType != EWorldType::PIE || !FSlateApplication::IsInitialized())
+	if (World == nullptr || !FSlateApplication::IsInitialized())
 	{
 		return true;
+	}
+	if (World->WorldType != EWorldType::PIE)
+	{
+		return FSlateApplication::Get().IsActive();
 	}
 	UGameViewportClient* GVC = World->GetGameViewport();
 	TSharedPtr<SWindow> MyWin = GVC ? GVC->GetWindow() : nullptr;
@@ -24,6 +28,38 @@ static bool IsGameModeViewportActive(UWorld* World)
 		return true;
 	}
 	return MyWin == FSlateApplication::Get().GetActiveTopLevelWindow();
+}
+
+static void PruneDisconnectedCharacters(
+	IceBrawlerDSA::HashMap<uint32, AAnimalBrawlerCharacter*>& SpawnedCharacters,
+	const TArray<FClientPlayerView>& Players)
+{
+	TArray<uint32> StalePids;
+	SpawnedCharacters.ForEach([&](const uint32& Pid, AAnimalBrawlerCharacter*& Char)
+	{
+		bool bStillPresent = false;
+		for (const FClientPlayerView& View : Players)
+		{
+			if (static_cast<uint32>(View.PlayerId) == Pid)
+			{
+				bStillPresent = true;
+				break;
+			}
+		}
+		if (!bStillPresent)
+		{
+			if (Char != nullptr)
+			{
+				Char->Destroy();
+				Char = nullptr;
+			}
+			StalePids.Add(Pid);
+		}
+	});
+	for (uint32 Pid : StalePids)
+	{
+		SpawnedCharacters.Remove(Pid);
+	}
 }
 
 AIceBrawlerGameMode::AIceBrawlerGameMode()
@@ -241,18 +277,20 @@ void AIceBrawlerGameMode::HandleLobbyUpdated(EGameMatchPhase Phase, float /*Coun
 		DestroyLobbyPreview();
 		ApplyMenuOrShowcaseCamera(false);
 	}
-	else if (Phase != EGameMatchPhase::Playing)
+	else if (Phase == EGameMatchPhase::Playing || Phase == EGameMatchPhase::RoundResults)
 	{
 		DestroyLobbyPreview();
-		if (Phase != EGameMatchPhase::RoundResults)
+		PruneDisconnectedCharacters(SpawnedCharacters, Players);
+	}
+	else
+	{
+		DestroyLobbyPreview();
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
 		{
-			if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+			PC->bShowMouseCursor = true;
+			if (IsGameModeViewportActive(GetWorld()))
 			{
-				PC->bShowMouseCursor = true;
-				if (IsGameModeViewportActive(GetWorld()))
-				{
-					PC->SetInputMode(FInputModeGameAndUI());
-				}
+				PC->SetInputMode(FInputModeGameAndUI());
 			}
 		}
 	}
@@ -286,6 +324,7 @@ void AIceBrawlerGameMode::SpawnOrResetPlayers()
 	}
 
 	const TArray<FClientPlayerView>& Players = Net->GetCachedPlayers();
+	PruneDisconnectedCharacters(SpawnedCharacters, Players);
 	const int32 LocalId = Net->GetLocalPlayerId();
 	APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
 

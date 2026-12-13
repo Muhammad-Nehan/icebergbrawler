@@ -11,6 +11,8 @@ UpgradeLog.htm
 Intermediate/
 DerivedDataCache/
 Binaries/
+Build/
+Windows/
 *.pdb
 
 # Unreal Saved & Backup (keep BlenderExports!)

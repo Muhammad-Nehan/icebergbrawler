@@ -31,6 +31,7 @@ public class Semester_Project : ModuleRules
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PublicSystemLibraries.Add("ws2_32.lib");
+			RuntimeDependencies.Add("$(ProjectDir)/ServerApp/IcebergServer.exe", StagedFileType.NonUFS);
 		}
 
 		if (Target.bBuildEditor)

@@ -44,9 +44,13 @@ namespace
 			return false;
 		}
 		UWorld* World = PC->GetWorld();
-		if (World == nullptr || World->WorldType != EWorldType::PIE || !FSlateApplication::IsInitialized())
+		if (World == nullptr || !FSlateApplication::IsInitialized())
 		{
 			return true;
+		}
+		if (World->WorldType != EWorldType::PIE)
+		{
+			return FSlateApplication::Get().IsActive();
 		}
 		UGameViewportClient* GVC = World->GetGameViewport();
 		TSharedPtr<SWindow> MyWin = GVC ? GVC->GetWindow() : nullptr;

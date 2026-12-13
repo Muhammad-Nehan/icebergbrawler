@@ -45,6 +45,8 @@ AIcebergArenaActor::AIcebergArenaActor()
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> IceCliffMatFinder(TEXT("/Game/Environment/Arena/Materials/M_Arena_IceCliff.M_Arena_IceCliff"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SnowMistMatFinder(TEXT("/Game/Environment/Arena/Materials/M_FX_SnowMist.M_FX_SnowMist"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicShapeMatFinder(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SkySphereFinder(TEXT("/Engine/EngineSky/SM_SkySphere.SM_SkySphere"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> CloudDomeMatFinder(TEXT("/Game/Environment/Arena/Materials/M_ArcticCloudDome.M_ArcticCloudDome"));
 
 	SphereSplashMesh = SphereMeshFinder.Object;
 	CylinderSplashMesh = CylinderMeshFinder.Object;
@@ -64,6 +66,8 @@ AIcebergArenaActor::AIcebergArenaActor()
 	SplashMatWhite = SnowMatFinder.Succeeded() ? SnowMatFinder.Object : BasicShapeMatFinder.Object;
 	SplashMatFoam = IceRingMatFinder.Succeeded() ? IceRingMatFinder.Object : BasicShapeMatFinder.Object;
 	SnowMistMat = SnowMistMatFinder.Succeeded() ? SnowMistMatFinder.Object : SplashMatWhite;
+	SkySphereMesh = SkySphereFinder.Object;
+	CloudDomeMat = CloudDomeMatFinder.Object;
 
 	ArenaMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ArenaMesh"));
 	ArenaMesh->SetupAttachment(Root);
@@ -279,22 +283,21 @@ void AIcebergArenaActor::SetupArcticAtmosphereAndSky()
 	}
 
 	// 3. Lightweight Opaque Unlit Sky + Drifting Polar Clouds Dome (~0.15ms GPU, zero raymarch lag, reflected cleanly on water!)
-	if (UStaticMesh* SkySphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/EngineSky/SM_SkySphere.SM_SkySphere")))
+	UStaticMesh* ResolvedSkyMesh = SkySphereMesh.Get() ? SkySphereMesh.Get() : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/EngineSky/SM_SkySphere.SM_SkySphere"));
+	UMaterialInterface* ResolvedCloudMat = CloudDomeMat.Get() ? CloudDomeMat.Get() : LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Arena/Materials/M_ArcticCloudDome.M_ArcticCloudDome"));
+	if (ResolvedSkyMesh != nullptr && ResolvedCloudMat != nullptr)
 	{
-		if (UMaterialInterface* CloudDomeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Arena/Materials/M_ArcticCloudDome.M_ArcticCloudDome")))
-		{
-			UStaticMeshComponent* SkyDomeComp = NewObject<UStaticMeshComponent>(this);
-			SkyDomeComp->SetStaticMesh(SkySphereMesh);
-			SkyDomeComp->SetMaterial(0, CloudDomeMat);
-			SkyDomeComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			SkyDomeComp->SetCastShadow(false);
-			SkyDomeComp->bCastDynamicShadow = false;
-			SkyDomeComp->bAffectDistanceFieldLighting = false;
-			SkyDomeComp->SetupAttachment(Root);
-			SkyDomeComp->RegisterComponent();
-			SkyDomeComp->SetWorldLocation(FVector(0.0f, 0.0f, -18000.0f));
-			SkyDomeComp->SetWorldScale3D(FVector(2400.0f, 2400.0f, 2400.0f));
-		}
+		UStaticMeshComponent* SkyDomeComp = NewObject<UStaticMeshComponent>(this);
+		SkyDomeComp->SetStaticMesh(ResolvedSkyMesh);
+		SkyDomeComp->SetMaterial(0, ResolvedCloudMat);
+		SkyDomeComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		SkyDomeComp->SetCastShadow(false);
+		SkyDomeComp->bCastDynamicShadow = false;
+		SkyDomeComp->bAffectDistanceFieldLighting = false;
+		SkyDomeComp->SetupAttachment(Root);
+		SkyDomeComp->RegisterComponent();
+		SkyDomeComp->SetWorldLocation(FVector(0.0f, 0.0f, -18000.0f));
+		SkyDomeComp->SetWorldScale3D(FVector(2400.0f, 2400.0f, 2400.0f));
 	}
 
 	// 4. Clean Crystal Horizon Air (vivid azure sky + turquoise ocean clarity, subtle far horizon softness only)

@@ -143,6 +143,12 @@ private:
 	TObjectPtr<UStaticMesh> FloeMesh;
 
 	UPROPERTY()
+	TObjectPtr<UStaticMesh> SkySphereMesh;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> CloudDomeMat;
+
+	UPROPERTY()
 	TObjectPtr<UMaterialInterface> SnowMat;
 
 	UPROPERTY()
