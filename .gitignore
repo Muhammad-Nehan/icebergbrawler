@@ -8,11 +8,11 @@
 *.VC.opendb
 UpgradeLog.htm
 
-Intermediate/
-DerivedDataCache/
-Binaries/
-Build/
-Windows/
+/Intermediate/
+/DerivedDataCache/
+/Binaries/
+/Build/
+Windows/*/Saved/
 *.pdb
 
 # Unreal Saved & Backup (keep BlenderExports!)

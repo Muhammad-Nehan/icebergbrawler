@@ -1,6 +1,14 @@
-# Exclude third-party editor plugin and Blender helper scripts from GitHub language stats
+# Exclude third-party editor plugin, Blender helper scripts, and packaged Windows build from GitHub language stats
 Plugins/** linguist-vendored
 Saved/BlenderExports/*.py linguist-vendored
+Windows/** linguist-vendored
 
 # Ensure C++ headers count as C++ rather than C
 *.h linguist-language=C++
+
+# Track packaged Windows build binaries with Git LFS
+Windows/*.exe filter=lfs diff=lfs merge=lfs -text
+Windows/**/*.exe filter=lfs diff=lfs merge=lfs -text
+Windows/**/*.ucas filter=lfs diff=lfs merge=lfs -text
+Windows/**/*.dll filter=lfs diff=lfs merge=lfs -text
+Windows/**/*.pak filter=lfs diff=lfs merge=lfs -text
